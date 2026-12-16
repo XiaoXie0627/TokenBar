@@ -1,3 +1,5 @@
+> [TokenBar](https://github.com/XiaoXie0627/TokenBar) 从 VibeBar fork 后独立开发和维护。原仓库：<https://github.com/NanmiCoder/VibeBar> · 原作者：[程序员阿江（Relakkes）](https://github.com/NanmiCoder)
+
 <h1 align="center">TokenBar</h1>
 
 <p align="center">
