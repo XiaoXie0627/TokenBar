@@ -34,3 +34,17 @@
 ## Security & Architecture Invariants
 
 - Preserve the **Zero-OAuth** boundary: never read OS Keychains, API keys, or OAuth tokens, and never call AI vendor HTTP APIs. Query quotas only via unmodified official CLIs, keep log scans read-only, and limit network calls to `updater.rs` (GitHub Releases).
+
+## Agent skills
+
+### Issue tracker
+
+For specs, tickets, dependencies, and [TODO.md](TODO.md) sync, use GitHub Issues in `XiaoXie0627/TokenBar`. See [issue-tracker.md](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+When triaging or choosing work, use the five standard roles and readiness criteria in [triage-labels.md](docs/agents/triage-labels.md).
+
+### Domain docs
+
+Before exploring a feature or proposing a design, read the single-context glossary and relevant architecture decisions as described in [domain.md](docs/agents/domain.md).
