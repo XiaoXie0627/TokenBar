@@ -1,3 +1,5 @@
+> [TokenBar](https://github.com/XiaoXie0627/TokenBar) is an independently developed and maintained fork of VibeBar. Original repository: <https://github.com/NanmiCoder/VibeBar> · Original author: [程序员阿江 (Relakkes)](https://github.com/NanmiCoder)
+
 <h1 align="center">TokenBar</h1>
 
 <p align="center">
