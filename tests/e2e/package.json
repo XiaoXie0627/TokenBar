@@ -1,9 +1,9 @@
 {
-  "name": "vibebar-ui-e2e",
+  "name": "tokenbar-ui-e2e",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Lightweight headless Chromium smoke E2E suite for VibeBar UI with mocked Tauri IPC.",
+  "description": "Lightweight headless Chromium smoke E2E suite for TokenBar UI with mocked Tauri IPC.",
   "scripts": {
     "test": "node --test e2e.spec.mjs"
   },

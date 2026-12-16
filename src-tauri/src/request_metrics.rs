@@ -1,6 +1,6 @@
 //! Pure offline, zero-OAuth, zero-gateway per-request latency, TTFT & token-speed telemetry.
 //!
-//! Reads the same local CLI session logs & SQLite databases already scanned by VibeBar, extracts
+//! Reads the same local CLI session logs & SQLite databases already scanned by TokenBar, extracts
 //! per-request timing metadata into an isolated incremental SQLite index (`request-metrics-v1.sqlite`),
 //! and serves period KPIs (weighted TPS, P50/P95 TTFT), hourly/daily speed trends, per-model speed
 //! summaries, and paginated request rows.
@@ -6990,7 +6990,7 @@ mod tests {
     #[test]
     fn manager_end_to_end_sync_filter_sort_hidden_and_pagination() {
         let tmp = std::env::temp_dir().join(format!(
-            "vibebar_req_metrics_test_{}_{}",
+            "tokenbar_req_metrics_test_{}_{}",
             std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
@@ -7123,7 +7123,7 @@ mod tests {
     #[test]
     fn swr_cached_read_keyset_cursor_bucket_drilldown_and_anomaly_presets() {
         let tmp = std::env::temp_dir().join(format!(
-            "vibebar_req_v2_features_{}_{}",
+            "tokenbar_req_v2_features_{}_{}",
             std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
@@ -7330,7 +7330,7 @@ mod tests {
     #[test]
     fn progressive_horizon_sync_2d_then_35d_preserves_older_events() {
         let tmp = std::env::temp_dir().join(format!(
-            "vibebar_req_horizon_{}_{}",
+            "tokenbar_req_horizon_{}_{}",
             std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
@@ -7442,7 +7442,7 @@ mod tests {
     #[test]
     fn p0_1_kimi_hot_scan_rescan_and_deleted_file_cleanup() {
         let tmp = std::env::temp_dir().join(format!(
-            "vibebar_req_p0_1_{}_{}",
+            "tokenbar_req_p0_1_{}_{}",
             std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
@@ -7517,7 +7517,7 @@ mod tests {
     #[test]
     fn p0_2_grok_subagent_fork_and_subsecond_agent_timestamp_ms() {
         let tmp = std::env::temp_dir().join(format!(
-            "vibebar_req_p0_2_{}_{}",
+            "tokenbar_req_p0_2_{}_{}",
             std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
@@ -7630,7 +7630,7 @@ mod tests {
     #[test]
     fn p1_4_sqlite_upsert_binds_latency_and_file_key_to_token_winner() {
         let tmp = std::env::temp_dir().join(format!(
-            "vibebar_req_p1_4_{}_{}",
+            "tokenbar_req_p1_4_{}_{}",
             std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
@@ -7839,7 +7839,7 @@ mod tests {
     #[test]
     fn p1_9_gemini_jsonl_handles_set_upsert_and_rewind() {
         let tmp = std::env::temp_dir().join(format!(
-            "vibebar_req_p1_9_{}_{}.jsonl",
+            "tokenbar_req_p1_9_{}_{}.jsonl",
             std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
@@ -7885,7 +7885,7 @@ mod tests {
     #[test]
     fn p1_11_and_p2_13_source_filter_disambiguates_and_corrupt_db_self_heals() {
         let tmp = std::env::temp_dir().join(format!(
-            "vibebar_req_p2_13_{}_{}",
+            "tokenbar_req_p2_13_{}_{}",
             std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
@@ -8360,7 +8360,7 @@ mod tests {
 
         // 3. rows_only + include_summary updates summary for bucket_key & preset slice directly from SQLite
         let tmp = std::env::temp_dir().join(format!(
-            "vibebar_req_slice_summary_{}_{}",
+            "tokenbar_req_slice_summary_{}_{}",
             std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
@@ -8488,7 +8488,7 @@ mod tests {
     #[test]
     fn qoder_trae_commandcode_request_metrics_end_to_end() {
         let tmp = std::env::temp_dir().join(format!(
-            "vibebar_req_qtc_{}_{}",
+            "tokenbar_req_qtc_{}_{}",
             std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
@@ -8671,7 +8671,7 @@ mod tests {
     #[test]
     fn commandcode_fork_survives_rewind_of_original_session_in_request_metrics() {
         let tmp = std::env::temp_dir().join(format!(
-            "vibebar_req_cc_fork_rewind_{}_{}",
+            "tokenbar_req_cc_fork_rewind_{}_{}",
             std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
@@ -8781,7 +8781,7 @@ mod tests {
     #[test]
     fn qoder_migration_db_runtime_creation_multi_db_and_wal_invalidate_cache() {
         let tmp = std::env::temp_dir().join(format!(
-            "vibebar_req_qoder_mig_wal_{}_{}",
+            "tokenbar_req_qoder_mig_wal_{}_{}",
             std::process::id(),
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
@@ -8939,7 +8939,7 @@ mod tests {
     #[ignore = "scans real local CLI logs on this machine into a temp SQLite DB"]
     fn live_smoke_real_local_request_metrics() {
         let tmp_db = std::env::temp_dir().join(format!(
-            "vibebar_live_req_metrics_{}.sqlite",
+            "tokenbar_live_req_metrics_{}.sqlite",
             std::process::id()
         ));
         let _ = fs::remove_file(&tmp_db);

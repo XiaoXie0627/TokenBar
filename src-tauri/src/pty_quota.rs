@@ -17,11 +17,11 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Disables `agy`'s detached background auto-updater during VibeBar quota probes.
+/// Disables `agy`'s detached background auto-updater during TokenBar quota probes.
 /// Upstream `agy` (`google-antigravity/antigravity-cli` #942 / #1866 / #1046) strictly checks
 /// for the lowercase literal `"true"` (`"1"` and `"TRUE"` are ignored); without it, every
 /// probe >=15m after the previous check spawns a detached `--bg-updater` on Windows whose
-/// `agy --version` child allocates a visible console window even when VibeBar passes
+/// `agy --version` child allocates a visible console window even when TokenBar passes
 /// `CREATE_NO_WINDOW`.
 const AGY_DISABLE_AUTO_UPDATE_ENV: &str = "AGY_CLI_DISABLE_AUTO_UPDATE";
 const AGY_DISABLE_AUTO_UPDATE_VALUE: &str = "true";
@@ -347,7 +347,7 @@ fn build_statusline_settings_json(capture_path: &Path) -> Option<String> {
     let capture_str = capture_path.to_str()?;
     let exe_is_app = env::current_exe().ok().and_then(|p| {
         let stem = p.file_stem()?.to_str()?.to_ascii_lowercase();
-        if stem == "vibebar" || stem == "agy-usage" {
+        if stem == "tokenbar" || stem == "agy-usage" {
             p.to_str().map(ToOwned::to_owned)
         } else {
             None
@@ -407,14 +407,14 @@ fn build_agy_command(
             let mut c = CommandBuilder::new(comspec);
             // Pass batch and settings file paths via environment variables so `cmd.exe`
             // never splits `&`/`(`/`)` paths or mangles inline JSON quotes.
-            c.env("VIBEBAR_PTY_BIN", agy_path);
+            c.env("TOKENBAR_PTY_BIN", agy_path);
             c.arg("/D");
             c.arg("/C");
             if let Some(settings_file) = settings_path {
-                c.env("VIBEBAR_AGY_SETTINGS", settings_file);
-                c.arg("call \"%VIBEBAR_PTY_BIN%\" --settings \"%VIBEBAR_AGY_SETTINGS%\"");
+                c.env("TOKENBAR_AGY_SETTINGS", settings_file);
+                c.arg("call \"%TOKENBAR_PTY_BIN%\" --settings \"%TOKENBAR_AGY_SETTINGS%\"");
             } else {
-                c.arg("call \"%VIBEBAR_PTY_BIN%\"");
+                c.arg("call \"%TOKENBAR_PTY_BIN%\"");
             }
             c
         } else {
@@ -1425,7 +1425,7 @@ pub fn fetch_live_quota(
     let agy_display = agy_path.to_string_lossy().into_owned();
     let sandbox_dir = dirs::config_dir()
         .unwrap_or_else(env::temp_dir)
-        .join("vibebar")
+        .join("tokenbar")
         .join("pty-sandbox");
     let _ = fs::create_dir_all(&sandbox_dir);
 
@@ -2146,8 +2146,8 @@ Antigravity CLI 1.5.21
         let proxy_plan = crate::cli_proxy::CliProxyPlan {
             action: crate::cli_proxy::CliProxyAction::KeepInherited,
         };
-        let sandbox = Path::new("/tmp/vibebar-sandbox");
-        let settings_file = Path::new("/tmp/vibebar-sandbox/sl-cfg.json");
+        let sandbox = Path::new("/tmp/tokenbar-sandbox");
+        let settings_file = Path::new("/tmp/tokenbar-sandbox/sl-cfg.json");
 
         for bin in [
             Path::new("/usr/local/bin/agy"),

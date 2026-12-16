@@ -305,7 +305,7 @@ window.createReplayFilm = async function ({
     return canvas;
   }
   async function setup() {
-    vb = await loadImage("./replay/vibebar.png");
+    vb = await loadImage("./replay/tokenbar.png");
     for (const id of new Set(
       [...ids, ...ranking.map((r) => r.icon), talkId, night?.source].filter(Boolean),
     )) {
@@ -396,7 +396,7 @@ window.createReplayFilm = async function ({
       bot = H - (P ? 125 : 62);
     wrap(() => {
       g.drawImage(vb, pad - 6, top - 36, 50, 50);
-      txt("VibeBar", pad + 55, top + 1, 32, color, norm, 700, "left", 195, -1);
+      txt("TokenBar", pad + 55, top + 1, 32, color, norm, 700, "left", 195, -1);
       label(year + "   /   " + id, W - pad, top, color, P ? 23 : 22, "right", 2);
       txt(report.through.slice(5).replace("-", " / "), W - pad, bot, 24, color, cn, 500, "right", 185, 2);
       let end = W - pad - (P ? 165 : 170);
@@ -1031,7 +1031,7 @@ window.createReplayFilm = async function ({
           if (!P) tr((reveal - 1) * 1135, 0);
           else tr(0, (1 - reveal) * 433);
           txt(
-            "VibeBar",
+            "TokenBar",
             anchor,
             titleY,
             P ? 192 : 241,
@@ -1059,7 +1059,7 @@ window.createReplayFilm = async function ({
     }
     if (t > 27.6)
       alpha(out(27.75, 28.91, t), () =>
-        label("github.com/NanmiCoder/VibeBar", X, H - (P ? 341 : 144), "#c5cec8", P ? 32 : 27, "center", 1),
+        label("github.com/XiaoXie0627/TokenBar", X, H - (P ? 341 : 144), "#c5cec8", P ? 32 : 27, "center", 1),
       );
     frame(pivot > 0.5 ? "REPLAY" : "07   /   ACTIVE");
   }

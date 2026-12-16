@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg"
      width="1200" height="464" viewBox="0 0 1200 464"
      role="img" aria-labelledby="arch-zh-title arch-zh-desc">
-  <title id="arch-zh-title">VibeBar 三段式技术原理架构与零 OAuth 信任边界</title>
-  <desc id="arch-zh-desc">展示 VibeBar 桌面端（Tauri v2 界面与统一文件级增量索引核心）、6 大官方 CLI 本地适配器、零 OAuth 信任边界隔离墙，以及用户本机原版 agy、codex、claude、grok、kimi、mmx CLI 的三段式架构图。</desc>
+  <title id="arch-zh-title">TokenBar 三段式技术原理架构与零 OAuth 信任边界</title>
+  <desc id="arch-zh-desc">展示 TokenBar 桌面端（Tauri v2 界面与统一文件级增量索引核心）、6 大官方 CLI 本地适配器、零 OAuth 信任边界隔离墙，以及用户本机原版 agy、codex、claude、grok、kimi、mmx CLI 的三段式架构图。</desc>
 
   <defs>
     <radialGradient id="arch-obs-glow-zh" cx="88%" cy="10%" r="58%">
@@ -27,9 +27,9 @@
     <line x1="32" y1="68" x2="1168" y2="68" stroke="#E2E5EB" stroke-width="1"/>
   </g>
 
-  <!-- Zone 1: VibeBar Desktop -->
+  <!-- Zone 1: TokenBar Desktop -->
   <g id="zone-desktop-zh">
-    <text x="36" y="96" fill="#5B616E" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700">01 · VibeBar 桌面端（Tauri v2）</text>
+    <text x="36" y="96" fill="#5B616E" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700">01 · TokenBar 桌面端（Tauri v2）</text>
 
     <!-- UI card -->
     <rect x="36" y="110" width="332" height="122" rx="16" fill="#FFFFFF" stroke="#E2E5EB" stroke-width="1.2"/>
@@ -54,7 +54,7 @@
     <text x="54" y="342" fill="#4B5563" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5">随机梯度调度器 + 桌面低余额悬浮窗</text>
     <text x="54" y="362" fill="#4B5563" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5">文件级增量索引（zstd 压缩 · 4 线程）</text>
     <text x="54" y="382" fill="#4B5563" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5">Single-Flight + 150s TTL + SWR 秒开</text>
-    <text x="54" y="406" fill="#8B919D" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">空闲 0 写盘 · ~/.config/vibebar/</text>
+    <text x="54" y="406" fill="#8B919D" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">空闲 0 写盘 · ~/.config/tokenbar/</text>
   </g>
 
   <!-- Connector Zone 1 -> Zone 2 -->
@@ -147,6 +147,6 @@
     <line x1="860" y1="336" x2="1144" y2="336" stroke="#262932" stroke-width="1"/>
     <text x="860" y="358" fill="#4ADE80" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700">✓ 钥匙串与 OAuth 仅由官方程序访问</text>
     <text x="860" y="378" fill="#D1D5DB" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">保留原版 TLS 指纹与官方 User-Agent</text>
-    <text x="860" y="398" fill="#9CA3AF" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">VibeBar 零凭证读取，绝不请求 AI 接口</text>
+    <text x="860" y="398" fill="#9CA3AF" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">TokenBar 零凭证读取，绝不请求 AI 接口</text>
   </g>
 </svg>

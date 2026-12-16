@@ -24,7 +24,7 @@ jobs:
             name: macOS (ARM64)
           - os: windows-latest
             name: Windows (x64)
-          - os: ubuntu-22.04
+          - os: ubuntu-24.04
             name: Linux (x64)
 
     name: Rust Test · ${{ matrix.name }}
@@ -34,11 +34,11 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Linux Tauri dependencies
-        if: matrix.os == 'ubuntu-22.04'
+        if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
-            dbus-x11 xvfb xauth openbox wmctrl xdotool x11-utils libglib2.0-bin python3-dbus python3-gi
+            dbus-x11 weston xvfb xauth openbox wmctrl xdotool x11-utils libglib2.0-bin python3-dbus python3-gi
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -59,10 +59,11 @@ jobs:
         run: |
           cargo build --locked --manifest-path src-tauri/Cargo.toml
           bash scripts/ci-linux-smoke.sh
+          bash scripts/ci-linux-wayland.sh
 
   rust-lint:
     name: Rust Clippy · Linux
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
 
     steps:
@@ -93,7 +94,7 @@ jobs:
 
   ui-e2e:
     name: UI Checks & Headless E2E
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
 
     steps:
@@ -128,7 +129,7 @@ jobs:
 
       - name: Run headless Chromium UI E2E suite
         env:
-          VIBEBAR_SCREENSHOT_DIR: ${{ runner.temp }}/vibebar-ui
+          TOKENBAR_SCREENSHOT_DIR: ${{ runner.temp }}/tokenbar-ui
         run: npm --prefix tests/e2e test
 
       - name: Save Linux settings screenshots for review
@@ -136,13 +137,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-settings
-          path: ${{ runner.temp }}/vibebar-ui/*.png
+          path: ${{ runner.temp }}/tokenbar-ui/*.png
           retention-days: 14
 
   rust-coverage:
     name: Rust Coverage (Advisory)
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     continue-on-error: true
 
@@ -234,7 +235,7 @@ jobs:
     name: CI Gate
     needs: [rust-test, rust-lint, ui-e2e]
     if: always()
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
 
     steps:

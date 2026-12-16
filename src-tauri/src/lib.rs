@@ -75,7 +75,7 @@ const TOAST_WINDOW_LABEL: &str = "alert-toast";
 const HOVER_PREVIEW_WINDOW_LABEL: &str = "tray-hover-preview";
 const TOAST_WIDTH: f64 = 368.0;
 const TOAST_HEIGHT: f64 = 96.0;
-const GITHUB_REPO_URL: &str = "https://github.com/NanmiCoder/VibeBar";
+const GITHUB_REPO_URL: &str = "https://github.com/XiaoXie0627/TokenBar";
 const MANUAL_DEBOUNCE_SECS: u64 = 10;
 const AUTO_COOLDOWN_SECS: u64 = 60;
 const QUERY_TIMEOUT_SECS: u64 = 22;
@@ -530,6 +530,11 @@ fn is_provider_refreshable(provider: &str, settings: &AppSettings) -> bool {
 
 /// Keep the core three visible on first launch, then add installed CLIs and local desktop logs.
 fn configure_first_launch(settings: &mut AppSettings, detected: &[&str]) {
+    #[cfg(target_os = "linux")]
+    {
+        settings.tray_quota_providers = vec![PROVIDER_CODEX.into(), PROVIDER_CLAUDE.into()];
+        settings.show_tray_tokens = true;
+    }
     settings.active_provider = detected
         .first()
         .copied()
@@ -870,15 +875,15 @@ fn format_tray_summary(snapshot: &QuotaSnapshot) -> (Option<String>, String) {
     let (short_title, parts) = format_snapshot_parts(snapshot);
     let tooltip = if parts.is_empty() {
         if let Some(ref plan) = snapshot.plan {
-            format!("VibeBar · {} ({plan})", provider_display_name(provider))
+            format!("TokenBar · {} ({plan})", provider_display_name(provider))
         } else {
             format!(
-                "VibeBar · {} Official CLI",
+                "TokenBar · {} Official CLI",
                 provider_display_name(provider)
             )
         }
     } else {
-        format!("VibeBar · {}", parts.join(" | "))
+        format!("TokenBar · {}", parts.join(" | "))
     };
     (short_title, tooltip)
 }
@@ -931,38 +936,82 @@ fn format_multi_provider_tray(
     }
 
     let tooltip = if all_parts.is_empty() {
-        "VibeBar · Official CLIs".to_string()
+        "TokenBar · Official CLIs".to_string()
     } else {
-        format!("VibeBar · {}", all_parts.join(" | "))
+        format!("TokenBar · {}", all_parts.join(" | "))
     };
     (primary_title, Some(tooltip))
+}
+
+fn tray_action(app: &AppHandle, state: &AppStateHandle, action: &str) {
+    dismiss_tray_hover_preview(app, state, true);
+    match action {
+        "toggle" => {
+            toggle_main_window(app, state, None);
+        }
+        "refresh" => {
+            let active = state
+                .inner
+                .0
+                .lock()
+                .unwrap()
+                .settings
+                .active_provider
+                .clone();
+            wake_tray_token_watcher(state);
+            trigger_refresh_provider(app.clone(), state.clone(), &active, RefreshOrigin::Manual);
+        }
+        "refresh_all" => {
+            wake_tray_token_watcher(state);
+            trigger_refresh_all_detected(app.clone(), state.clone(), true);
+        }
+        "quit" => app.exit(0),
+        _ => {}
+    }
+}
+
+fn tray_actions(is_zh: bool) -> [(&'static str, &'static str); 4] {
+    let toggle_label = if is_zh {
+        "显示 / 隐藏主窗口"
+    } else {
+        "Show / Hide Window"
+    };
+    let refresh_label = if is_zh {
+        "立即刷新额度"
+    } else {
+        "Refresh Quota Now"
+    };
+    let refresh_all_label = if is_zh {
+        "刷新全部 CLI"
+    } else {
+        "Refresh All CLIs"
+    };
+    let quit_label = if is_zh {
+        "退出 TokenBar"
+    } else {
+        "Quit TokenBar"
+    };
+
+    [
+        ("toggle", toggle_label),
+        ("refresh", refresh_label),
+        ("refresh_all", refresh_all_label),
+        ("quit", quit_label),
+    ]
 }
 
 fn build_tray_menu<R: tauri::Runtime, M: Manager<R>>(
     manager: &M,
     lang: &str,
-    summary: &[String],
 ) -> tauri::Result<Menu<R>> {
     let is_zh = lang == "zh";
-    let toggle_label = if is_zh { "显示 / 隐藏主窗口" } else { "Show / Hide Window" };
-    let refresh_label = if is_zh { "立即刷新额度" } else { "Refresh Quota Now" };
-    let refresh_all_label = if is_zh { "刷新全部 CLI" } else { "Refresh All CLIs" };
-    let quit_label = if is_zh { "退出 VibeBar" } else { "Quit VibeBar" };
-
-    let toggle_i = MenuItem::with_id(manager, "toggle", toggle_label, true, None::<&str>)?;
-    let refresh_i = MenuItem::with_id(manager, "refresh", refresh_label, true, None::<&str>)?;
-    let refresh_all_i =
-        MenuItem::with_id(manager, "refresh_all", refresh_all_label, true, None::<&str>)?;
-    let sep = PredefinedMenuItem::separator(manager)?;
-    let quit_i = MenuItem::with_id(manager, "quit", quit_label, true, None::<&str>)?;
     let menu = Menu::new(manager)?;
-    for line in summary {
-        menu.append(&MenuItem::new(manager, line, false, None::<&str>)?)?;
+    for (id, label) in tray_actions(is_zh) {
+        if id == "quit" {
+            menu.append(&PredefinedMenuItem::separator(manager)?)?;
+        }
+        menu.append(&MenuItem::with_id(manager, id, label, true, None::<&str>)?)?;
     }
-    if !summary.is_empty() {
-        menu.append(&PredefinedMenuItem::separator(manager)?)?;
-    }
-    menu.append_items(&[&toggle_i, &refresh_i, &refresh_all_i, &sep, &quit_i])?;
     Ok(menu)
 }
 
@@ -972,11 +1021,11 @@ fn build_macos_app_menu<R: tauri::Runtime, M: Manager<R>>(
     lang: &str,
 ) -> tauri::Result<Menu<R>> {
     let is_zh = lang == "zh";
-    let about_label = if is_zh { "关于 VibeBar" } else { "About VibeBar" };
-    let hide_label = if is_zh { "隐藏 VibeBar" } else { "Hide VibeBar" };
+    let about_label = if is_zh { "关于 TokenBar" } else { "About TokenBar" };
+    let hide_label = if is_zh { "隐藏 TokenBar" } else { "Hide TokenBar" };
     let hide_others_label = if is_zh { "隐藏其他" } else { "Hide Others" };
     let show_all_label = if is_zh { "全部显示" } else { "Show All" };
-    let quit_label = if is_zh { "退出 VibeBar" } else { "Quit VibeBar" };
+    let quit_label = if is_zh { "退出 TokenBar" } else { "Quit TokenBar" };
 
     let edit_title = if is_zh { "编辑" } else { "Edit" };
     let window_title = if is_zh { "窗口" } else { "Window" };
@@ -993,7 +1042,7 @@ fn build_macos_app_menu<R: tauri::Runtime, M: Manager<R>>(
     let app_quit = PredefinedMenuItem::quit(manager, Some(quit_label))?;
     let app_submenu = Submenu::with_items(
         manager,
-        "VibeBar",
+        "TokenBar",
         true,
         &[
             &app_about,
@@ -1163,8 +1212,8 @@ fn append_today_tokens_to_tooltip(
     if base_tooltip.is_empty() {
         return seg;
     }
-    if let Some(rest) = base_tooltip.strip_prefix("VibeBar · ") {
-        format!("VibeBar · {seg} | {rest}")
+    if let Some(rest) = base_tooltip.strip_prefix("TokenBar · ") {
+        format!("TokenBar · {seg} | {rest}")
     } else {
         format!("{base_tooltip} | {seg}")
     }
@@ -1178,6 +1227,7 @@ fn local_today_ymd() -> String {
 }
 
 fn update_tray_appearance(app: &AppHandle, state: &AppStateHandle) {
+    #[cfg(not(target_os = "linux"))]
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
@@ -1208,7 +1258,7 @@ fn update_tray_appearance(app: &AppHandle, state: &AppStateHandle) {
         (guard.settings.clone(), snaps, ref_map, tokens)
     };
 
-    // Linux panels offer native tooltips and menu items. macOS renders the same
+    // Linux panels use a label, tooltip and menu. macOS renders the same
     // selected data as an image. Windows uses the custom hover card.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let plan = tray_render::build_tray_render_plan(
@@ -1230,9 +1280,15 @@ fn update_tray_appearance(app: &AppHandle, state: &AppStateHandle) {
         if changed {
             let quotas = lines[..plan.quota_items.len()].join(" | ");
             let tooltip = append_today_tokens_to_tooltip(quotas, today_tokens, is_zh);
-            let _ = tray.set_tooltip(Some(tooltip));
-            if let Ok(menu) = build_tray_menu(app, lang, &lines) {
-                if tray.set_menu(Some(menu)).is_ok() {
+            if let Some(handle) = app.try_state::<linux_tray::indicator::Handle>() {
+                let label = linux_tray::panel_label(&plan);
+                let updated = handle.update(|item| {
+                    item.label = label;
+                    item.lines.clone_from(&lines);
+                    item.tooltip = tooltip;
+                    item.zh = is_zh;
+                });
+                if updated.is_some() {
                     state.inner.0.lock().unwrap().last_tray_summary = Some((lang.into(), lines));
                 }
             }
@@ -1777,7 +1833,7 @@ fn dispatch_hover_preview_show(app: &AppHandle, state: &AppStateHandle, seq: u64
             HOVER_PREVIEW_WINDOW_LABEL,
             WebviewUrl::App("hover.html".into()),
         )
-        .title("VibeBar Preview")
+        .title("TokenBar Preview")
         .inner_size(HOVER_CARD_WIDTH, init_height)
         .resizable(false)
         .decorations(false)
@@ -2130,7 +2186,7 @@ fn show_desktop_toast_window(
             TOAST_WINDOW_LABEL,
             WebviewUrl::App("toast.html".into()),
         )
-        .title("VibeBar Alert")
+        .title("TokenBar Alert")
         .inner_size(TOAST_WIDTH, TOAST_HEIGHT)
         .resizable(false)
         .decorations(false)
@@ -3307,7 +3363,7 @@ fn watch_linux_tray(app: AppHandle, state: AppStateHandle) {
                     if window.is_visible().unwrap_or(false) {
                         let _ = window.set_skip_taskbar(tray_only);
                     } else if !available {
-                        // The panel went away while VibeBar was hidden.
+                        // The panel went away while TokenBar was hidden.
                         restore_minimized(&window);
                     }
                 }
@@ -4067,7 +4123,7 @@ async fn update_settings(
     if lang_changed && !cfg!(target_os = "linux") {
         let lang = state.effective_lang();
         if let Some(tray) = app.tray_by_id(TRAY_ID) {
-            if let Ok(menu) = build_tray_menu(&app, lang, &[]) {
+            if let Ok(menu) = build_tray_menu(&app, lang) {
                 let _ = tray.set_menu(Some(menu));
             }
         }
@@ -4302,7 +4358,7 @@ fn sanitize_share_filename(raw: &str) -> String {
     }
     let clean = stem.trim_matches(|c| c == '-' || c == '_');
     if clean.is_empty() {
-        "vibebar-usage".to_string()
+        "tokenbar-usage".to_string()
     } else {
         clean.to_string()
     }
@@ -4323,7 +4379,7 @@ async fn copy_png_to_clipboard(png_base64: String) -> Result<(), String> {
         static CLIP_SEQ: AtomicU64 = AtomicU64::new(0);
         let seq = CLIP_SEQ.fetch_add(1, Ordering::Relaxed);
         let tmp_path = std::env::temp_dir().join(format!(
-            "vibebar-clip-{}-{seq}.png",
+            "tokenbar-clip-{}-{seq}.png",
             std::process::id()
         ));
         std::fs::write(&tmp_path, &bytes)
@@ -4357,11 +4413,11 @@ async fn copy_png_to_clipboard(png_base64: String) -> Result<(), String> {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             let script = "Add-Type -AssemblyName System.Windows.Forms; \
                 Add-Type -AssemblyName System.Drawing; \
-                $img = [System.Drawing.Image]::FromFile($env:VIBEBAR_CLIP_PNG); \
+                $img = [System.Drawing.Image]::FromFile($env:TOKENBAR_CLIP_PNG); \
                 try { [System.Windows.Forms.Clipboard]::SetImage($img) } finally { $img.Dispose() }";
             let status = std::process::Command::new("powershell")
                 .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])
-                .env("VIBEBAR_CLIP_PNG", &tmp_path)
+                .env("TOKENBAR_CLIP_PNG", &tmp_path)
                 .creation_flags(CREATE_NO_WINDOW)
                 .status()
                 .map_err(|e| format!("Failed to invoke Windows clipboard: {e}"))?;
@@ -5132,9 +5188,6 @@ pub fn run() {
                 app.handle().set_theme(parse_tauri_theme(&initial_theme));
             }
 
-            // Build native system tray icon + localized context menu
-            let menu = build_tray_menu(app, shared.effective_lang(), &[]);
-
             // macOS uses monochrome template icon (auto-inverts for light/dark menu bar);
             // Windows & Linux use dark-backed colored icon so it stays visible on light taskbars.
             #[cfg(target_os = "macos")]
@@ -5145,117 +5198,91 @@ pub fn run() {
             let tray_image = Image::from_bytes(tray_bytes)
                 .unwrap_or_else(|_| app.default_window_icon().unwrap().clone());
 
-            let state_for_menu = shared.clone();
-            let state_for_click = shared.clone();
-            let builder = TrayIconBuilder::with_id(TRAY_ID)
-                .show_menu_on_left_click(false)
-                .on_menu_event(move |app, event| {
-                    dismiss_tray_hover_preview(app, &state_for_menu, true);
-                    match event.id.as_ref() {
-                        "toggle" => {
-                            toggle_main_window(app, &state_for_menu, None);
-                        }
-                        "refresh" => {
-                            let active = state_for_menu
-                                .inner
-                                .0
-                                .lock()
-                                .unwrap()
-                                .settings
-                                .active_provider
-                                .clone();
-                            wake_tray_token_watcher(&state_for_menu);
-                            trigger_refresh_provider(
-                                app.clone(),
-                                state_for_menu.clone(),
-                                &active,
-                                RefreshOrigin::Manual,
-                            );
-                        }
-                        "refresh_all" => {
-                            wake_tray_token_watcher(&state_for_menu);
-                            trigger_refresh_all_detected(app.clone(), state_for_menu.clone(), true);
-                        }
-                        "quit" => app.exit(0),
-                        _ => {}
-                    }
-                })
-                .on_tray_icon_event(move |tray, event| {
-                    #[cfg(target_os = "windows")]
-                    let expected_state = MouseButtonState::Down;
-                    #[cfg(not(target_os = "windows"))]
-                    let expected_state = MouseButtonState::Up;
-
-                    let app = tray.app_handle();
-                    match event {
-                        TrayIconEvent::Click {
-                            button,
-                            button_state,
-                            rect,
-                            ..
-                        } => {
-                            dismiss_tray_hover_preview(app, &state_for_click, true);
-                            if button == MouseButton::Left && button_state == expected_state {
-                                toggle_main_window(app, &state_for_click, Some(rect));
-                            }
-                        }
-                        TrayIconEvent::Enter { rect, .. } => {
-                            let main_visible = app
-                                .get_webview_window("main")
-                                .map(|w| is_main_window_effectively_visible_here(&w))
-                                .unwrap_or(false);
-                            let action = state_for_click
-                                .inner
-                                .0
-                                .lock()
-                                .unwrap()
-                                .tray_hover
-                                .on_tray_enter(Instant::now(), main_visible, rect);
-                            schedule_hover_action(app, &state_for_click, action);
-                        }
-                        TrayIconEvent::Move { rect, .. } => {
-                            let main_visible = app
-                                .get_webview_window("main")
-                                .map(|w| is_main_window_effectively_visible_here(&w))
-                                .unwrap_or(false);
-                            let action = state_for_click
-                                .inner
-                                .0
-                                .lock()
-                                .unwrap()
-                                .tray_hover
-                                .on_tray_move(Instant::now(), main_visible, rect);
-                            schedule_hover_action(app, &state_for_click, action);
-                        }
-                        TrayIconEvent::Leave { .. } => {
-                            let action = state_for_click
-                                .inner
-                                .0
-                                .lock()
-                                .unwrap()
-                                .tray_hover
-                                .on_tray_leave();
-                            schedule_hover_action(app, &state_for_click, action);
-                        }
-                        _ => {}
-                    }
-                });
-
             #[cfg(target_os = "linux")]
-            let builder = builder.title("VibeBar");
-
-            #[cfg(target_os = "macos")]
-            let builder = builder.icon_templated(tray_image);
-            #[cfg(not(target_os = "macos"))]
-            let builder = builder.icon(tray_image);
-
-            let tray = menu.and_then(|menu| builder.menu(&menu).build(app));
-            #[cfg(not(target_os = "linux"))]
-            tray?;
-            #[cfg(target_os = "linux")]
-            match tray {
-                Ok(_) => watch_linux_tray(app.handle().clone(), shared.clone()),
+            match linux_tray::indicator::start(
+                app.handle(),
+                &tray_image,
+                shared.effective_lang() == "zh",
+            ) {
+                Ok(()) => watch_linux_tray(app.handle().clone(), shared.clone()),
                 Err(err) => eprintln!("System tray unavailable, using the taskbar: {err}"),
+            }
+            if !cfg!(target_os = "linux") {
+                let menu = build_tray_menu(app, shared.effective_lang())?;
+                let state_for_menu = shared.clone();
+                let state_for_click = shared.clone();
+                let builder = TrayIconBuilder::with_id(TRAY_ID)
+                    .show_menu_on_left_click(false)
+                    .on_menu_event(move |app, event| {
+                        tray_action(app, &state_for_menu, event.id.as_ref());
+                    })
+                    .on_tray_icon_event(move |tray, event| {
+                        #[cfg(target_os = "windows")]
+                        let expected_state = MouseButtonState::Down;
+                        #[cfg(not(target_os = "windows"))]
+                        let expected_state = MouseButtonState::Up;
+
+                        let app = tray.app_handle();
+                        match event {
+                            TrayIconEvent::Click {
+                                button,
+                                button_state,
+                                rect,
+                                ..
+                            } => {
+                                dismiss_tray_hover_preview(app, &state_for_click, true);
+                                if button == MouseButton::Left && button_state == expected_state {
+                                    toggle_main_window(app, &state_for_click, Some(rect));
+                                }
+                            }
+                            TrayIconEvent::Enter { rect, .. } => {
+                                let main_visible = app
+                                    .get_webview_window("main")
+                                    .map(|w| is_main_window_effectively_visible_here(&w))
+                                    .unwrap_or(false);
+                                let action = state_for_click
+                                    .inner
+                                    .0
+                                    .lock()
+                                    .unwrap()
+                                    .tray_hover
+                                    .on_tray_enter(Instant::now(), main_visible, rect);
+                                schedule_hover_action(app, &state_for_click, action);
+                            }
+                            TrayIconEvent::Move { rect, .. } => {
+                                let main_visible = app
+                                    .get_webview_window("main")
+                                    .map(|w| is_main_window_effectively_visible_here(&w))
+                                    .unwrap_or(false);
+                                let action = state_for_click
+                                    .inner
+                                    .0
+                                    .lock()
+                                    .unwrap()
+                                    .tray_hover
+                                    .on_tray_move(Instant::now(), main_visible, rect);
+                                schedule_hover_action(app, &state_for_click, action);
+                            }
+                            TrayIconEvent::Leave { .. } => {
+                                let action = state_for_click
+                                    .inner
+                                    .0
+                                    .lock()
+                                    .unwrap()
+                                    .tray_hover
+                                    .on_tray_leave();
+                                schedule_hover_action(app, &state_for_click, action);
+                            }
+                            _ => {}
+                        }
+                    });
+
+                #[cfg(target_os = "macos")]
+                let builder = builder.icon_templated(tray_image);
+                #[cfg(not(target_os = "macos"))]
+                let builder = builder.icon(tray_image);
+
+                builder.menu(&menu).build(app)?;
             }
             update_tray_appearance(app.handle(), &shared);
             if initial_auto_bootstrap {
@@ -5364,7 +5391,7 @@ pub fn run() {
             quit_app
         ])
         .build(tauri::generate_context!())
-        .expect("error while building VibeBar");
+        .expect("error while building TokenBar");
 
     app.run(move |app_handle, event| {
         #[cfg(target_os = "macos")]
@@ -5452,6 +5479,11 @@ mod tests {
     fn smart_startup_provider_selection() {
         let mut settings = AppSettings::default();
         configure_first_launch(&mut settings, &[]);
+        #[cfg(target_os = "linux")]
+        {
+            assert!(settings.show_tray_tokens);
+            assert_eq!(settings.tray_quota_providers, ["codex", "claude"]);
+        }
         assert_eq!(settings.active_provider, PROVIDER_ANTIGRAVITY);
         assert_eq!(settings.hidden_providers.len(), ALL_PROVIDERS.len() - 3);
         for (i, &provider) in ALL_PROVIDERS.iter().enumerate() {
@@ -5778,10 +5810,10 @@ mod tests {
 
         // Filename sanitization blocks path traversal and odd characters
         assert_eq!(
-            sanitize_share_filename("../evil/vibebar-all_6m.png"),
-            "evilvibebar-all_6m"
+            sanitize_share_filename("../evil/tokenbar-all_6m.png"),
+            "eviltokenbar-all_6m"
         );
-        assert_eq!(sanitize_share_filename("   ///   "), "vibebar-usage");
+        assert_eq!(sanitize_share_filename("   ///   "), "tokenbar-usage");
     }
 
     #[test]
@@ -5865,14 +5897,14 @@ mod tests {
 
     #[test]
     fn tooltip_appends_today_tokens_cleanly() {
-        let base = "VibeBar · Gemini 7d:93% 5h:100%".to_string();
+        let base = "TokenBar · Gemini 7d:93% 5h:100%".to_string();
         assert_eq!(
             append_today_tokens_to_tooltip(base.clone(), Some(1_234_567), true),
-            "VibeBar · 今日 123万 | Gemini 7d:93% 5h:100%"
+            "TokenBar · 今日 123万 | Gemini 7d:93% 5h:100%"
         );
         assert_eq!(
             append_today_tokens_to_tooltip(base.clone(), Some(1_234_567), false),
-            "VibeBar · Today 1.23M | Gemini 7d:93% 5h:100%"
+            "TokenBar · Today 1.23M | Gemini 7d:93% 5h:100%"
         );
         assert_eq!(append_today_tokens_to_tooltip(base.clone(), None, true), base);
         assert_eq!(append_today_tokens_to_tooltip(String::new(), Some(0), false), "Today 0");
@@ -6154,7 +6186,7 @@ mod tests {
         settings.active_provider = PROVIDER_ANTIGRAVITY.to_string();
         // Force Antigravity detection to fail via nonexistent custom path while keeping last_error = None
         // (mirrors restarted state with cached snapshot on disk and missing CLI).
-        settings.custom_agy_path = Some("/nonexistent/vibebar-test/agy".to_string());
+        settings.custom_agy_path = Some("/nonexistent/tokenbar-test/agy".to_string());
 
         let (handle, _rx) = AppStateHandle::new(SharedState {
             providers,

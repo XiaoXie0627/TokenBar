@@ -1,4 +1,4 @@
-//! Linux panels show a StatusNotifierItem menu and (optionally) a native tooltip.
+//! Linux panels can show a native AppIndicator label, a menu and a tooltip.
 //! Keep both in sync with the quota and token choices in Settings.
 use crate::{provider_display_name, tray_render::TrayRenderPlan};
 
@@ -23,6 +23,132 @@ pub(super) fn summary(plan: &TrayRenderPlan, zh: bool) -> Vec<String> {
         lines.push(format!("{today} · {} Tokens", tokens.value));
     }
     lines
+}
+
+// The Tauri tray exposes Title, but Ubuntu's panel reads XAyatanaLabel.
+// Use the same StatusNotifierItem for the icon, live label and menu.
+pub(super) fn panel_label(plan: &TrayRenderPlan) -> String {
+    let mut parts = Vec::new();
+    for item in plan.quota_items.iter().take(3) {
+        let name = match item.provider {
+            "claude" => "Claude",
+            "kimi" => "Kimi",
+            provider => provider_display_name(provider),
+        };
+        parts.push(format!("{name} {}", item.value));
+    }
+    if let Some(tokens) = &plan.tokens {
+        parts.push(tokens.value.clone());
+    }
+    parts.join(" · ")
+}
+
+#[cfg(target_os = "linux")]
+pub(super) mod indicator {
+    use ksni::{blocking::TrayMethods, menu::StandardItem, MenuItem};
+    use tauri::{AppHandle, Manager};
+
+    pub(crate) type Handle = ksni::blocking::Handle<Indicator>;
+
+    pub(crate) struct Indicator {
+        app: AppHandle,
+        icon: ksni::Icon,
+        pub(crate) label: String,
+        pub(crate) lines: Vec<String>,
+        pub(crate) tooltip: String,
+        pub(crate) zh: bool,
+    }
+
+    impl Indicator {
+        fn dispatch(&self, action: &'static str) {
+            // Release the ksni state lock before a UI action can update the tray.
+            let app = self.app.clone();
+            let _ = self.app.run_on_main_thread(move || {
+                let state = app.state::<crate::AppStateHandle>();
+                crate::tray_action(&app, &state, action);
+            });
+        }
+    }
+
+    impl ksni::Tray for Indicator {
+        fn id(&self) -> String {
+            "tokenbar".into()
+        }
+        fn title(&self) -> String {
+            "TokenBar".into()
+        }
+        fn x_ayatana_label(&self) -> String {
+            self.label.clone()
+        }
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            vec![self.icon.clone()]
+        }
+        fn tool_tip(&self) -> ksni::ToolTip {
+            ksni::ToolTip {
+                title: "TokenBar".into(),
+                description: self.tooltip.clone(),
+                ..Default::default()
+            }
+        }
+        fn activate(&mut self, _: i32, _: i32) {
+            self.dispatch("toggle");
+        }
+        fn menu(&self) -> Vec<MenuItem<Self>> {
+            let mut menu = Vec::new();
+            for line in &self.lines {
+                menu.push(
+                    StandardItem {
+                        label: line.clone(),
+                        enabled: false,
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+            if !menu.is_empty() {
+                menu.push(MenuItem::Separator);
+            }
+            for (action, label) in crate::tray_actions(self.zh) {
+                if action == "quit" {
+                    menu.push(MenuItem::Separator);
+                }
+                menu.push(
+                    StandardItem {
+                        label: label.into(),
+                        activate: Box::new(move |item: &mut Self| item.dispatch(action)),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+            menu
+        }
+    }
+
+    pub(crate) fn start(
+        app: &AppHandle,
+        image: &tauri::image::Image<'_>,
+        zh: bool,
+    ) -> Result<(), ksni::Error> {
+        let mut data = image.rgba().to_vec();
+        for pixel in data.as_chunks_mut::<4>().0 {
+            pixel.rotate_right(1); // StatusNotifierItem expects ARGB in network order.
+        }
+        let indicator = Indicator {
+            app: app.clone(),
+            icon: ksni::Icon {
+                width: image.width() as i32,
+                height: image.height() as i32,
+                data,
+            },
+            label: String::new(),
+            lines: Vec::new(),
+            tooltip: String::new(),
+            zh,
+        };
+        app.manage(indicator.assume_sni_available(true).spawn()?);
+        Ok(())
+    }
 }
 
 // Watchers can list a well-known service, a unique bus name, or either name
@@ -102,6 +228,32 @@ mod tests {
     use super::*;
     use crate::{storage::AppSettings, tray_render};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn panel_limits_quotas_but_preserves_the_full_menu_and_tokens() {
+        let mut plan = TrayRenderPlan {
+            quota_items: ["codex", "claude", "kimi", "grok"]
+                .map(|provider| tray_render::TrayQuotaItem {
+                    provider,
+                    label: "Weekly".into(),
+                    value: "82%".into(),
+                })
+                .to_vec(),
+            tokens: Some(tray_render::TrayTokensItem {
+                label: "Tokens".into(),
+                value: "1.2M".into(),
+            }),
+        };
+        assert_eq!(
+            panel_label(&plan),
+            "Codex 82% · Claude 82% · Kimi 82% · 1.2M"
+        );
+        assert_eq!(summary(&plan, false).len(), 5);
+        plan.quota_items.clear();
+        assert_eq!(panel_label(&plan), "1.2M");
+        plan.tokens = None;
+        assert!(panel_label(&plan).is_empty());
+    }
 
     #[test]
     fn linux_tray_respects_pinned_providers_metric_and_tokens() {

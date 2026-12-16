@@ -3,7 +3,7 @@
 set -euo pipefail
 
 if [[ ${1:-} != --inside-xvfb ]]; then
-  exec dbus-run-session -- xvfb-run -a bash "$0" --inside-xvfb "${1:-src-tauri/target/debug/vibebar}"
+  exec dbus-run-session -- xvfb-run -a bash "$0" --inside-xvfb "${1:-src-tauri/target/debug/tokenbar}"
 fi
 binary=$(realpath "$2")
 scratch=$(mktemp -d)
@@ -16,11 +16,11 @@ trap cleanup EXIT
 export HOME="$scratch" XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data"
 export XDG_CACHE_HOME="$scratch/cache" XDG_RUNTIME_DIR="$scratch/runtime"
 export GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true WEBKIT_DISABLE_DMABUF_RENDERER=1
-mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/vibebar"
+mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/tokenbar"
 # Simulate a saved tray-only preference on a desktop that no longer has a panel.
-cat > "$XDG_CONFIG_HOME/vibebar/settings.json" <<JSON
+cat > "$XDG_CONFIG_HOME/tokenbar/settings.json" <<JSON
 {"refresh_mode":"manual","auto_check_updates":false,"hide_dock_icon":true,
- "language":"en","tray_quota_providers":["codex"],"custom_codebuddy_path":"$scratch/version-probe"}
+ "language":"en","show_tray_tokens":true,"tray_quota_providers":["codex"],"custom_codebuddy_path":"$scratch/version-probe"}
 JSON
 # An offline version probe fails to reach its first line if Python inherits
 # AppRun's PYTHONHOME. Also check that the bundle flags have been cleared.
@@ -42,7 +42,7 @@ wm_pid=$!
 timeout 10 bash -c 'until wmctrl -m >/dev/null 2>&1; do sleep 0.1; done'
 "$binary" &
 app_pid=$!
-window=$(timeout 30 xdotool search --sync --onlyvisible --all --pid "$app_pid" --name '^VibeBar$' | head -n 1)
+window=$(timeout 60 xdotool search --sync --onlyvisible --all --pid "$app_pid" --name '^TokenBar$' | head -n 1)
 wait_state() {
   for _ in {1..100}; do
     kill -0 "$app_pid"
@@ -86,7 +86,7 @@ stop_panel() {
 }
 set_host() {
   gdbus call --session --dest org.kde.StatusNotifierWatcher --object-path /StatusNotifierWatcher \
-    --method org.vibebar.Test.SetHost "$1" >/dev/null
+    --method org.tokenbar.Test.SetHost "$1" >/dev/null
 }
 wait_tray_only() {
   timeout 10 bash -c 'until xprop -id "$1" _NET_WM_STATE | grep -q SKIP_TASKBAR; do sleep 0.1; done' _ "$window"
@@ -107,9 +107,13 @@ wait_state Normal
 
 start_panel accept
 wait_tray_only
+label=$(gdbus call --session --dest "$(head -1 "$scratch/item")" --object-path /StatusNotifierItem \
+  --method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem XAyatanaLabel)
+[[ $label == *"Codex — · 0"* ]]
+echo "AppIndicator label: $label"
 menu=$(gdbus call --session --dest "$(head -1 "$scratch/item")" --object-path /MenuBar \
   --method com.canonical.dbusmenu.GetLayout 0 1 "['label']")
-[[ $menu == *"Codex · Weekly"* && $menu == *"Quit VibeBar"* ]]
+[[ $menu == *"Codex · Weekly"* && $menu == *"Quit TokenBar"* ]]
 
 # The watcher can stay alive while the host goes away and comes back.
 close_to_tray

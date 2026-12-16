@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg"
      width="1200" height="300" viewBox="0 0 1200 300"
      role="img" aria-labelledby="cmp-zh-title cmp-zh-desc">
-  <title id="cmp-zh-title">第三方 OAuth 直连查额度工具与 VibeBar 官方 CLI 方案对比</title>
-  <desc id="cmp-zh-desc">左右对比第三方提取 OAuth 凭证直连私有接口的高封号风险，与 VibeBar 本地调用原版 agy、codex、claude、grok、kimi、mmx 官方 CLI 的零 OAuth 合规架构。</desc>
+  <title id="cmp-zh-title">第三方 OAuth 直连查额度工具与 TokenBar 官方 CLI 方案对比</title>
+  <desc id="cmp-zh-desc">左右对比第三方提取 OAuth 凭证直连私有接口的高封号风险，与 TokenBar 本地调用原版 agy、codex、claude、grok、kimi、mmx 官方 CLI 的零 OAuth 合规架构。</desc>
 
   <!-- Outer Swiss Alabaster canvas -->
   <rect x="0" y="0" width="1200" height="300" rx="22" fill="#F3F4F6"/>
@@ -31,7 +31,7 @@
     <text x="76" y="226" fill="#5B616E" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="500">第三方复用个人 OAuth 令牌，触碰平台服务条款红线</text>
   </g>
 
-  <!-- Right panel: VibeBar Official CLIs -->
+  <!-- Right panel: TokenBar Official CLIs -->
   <g id="panel-safe-zh">
     <defs>
       <radialGradient id="obs-glow-zh" cx="92%" cy="10%" r="55%">
@@ -45,7 +45,7 @@
 
     <rect x="634" y="48" width="212" height="24" rx="12" fill="#1E2026"/>
     <circle cx="648" cy="60" r="4" fill="#4ADE80"/>
-    <text x="660" y="64" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="700">VibeBar · 原版官方 CLI</text>
+    <text x="660" y="64" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="700">TokenBar · 原版官方 CLI</text>
     <text x="1150" y="64" text-anchor="end" fill="#4ADE80" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="700">账号零风险</text>
 
     <line x1="634" y1="86" x2="1152" y2="86" stroke="#252830" stroke-width="1"/>

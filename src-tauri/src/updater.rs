@@ -18,7 +18,7 @@ enum InstallOutcome {
     Cancelled,
 }
 
-pub const GITHUB_RELEASES_LATEST_URL: &str = "https://github.com/NanmiCoder/VibeBar/releases/latest";
+pub const GITHUB_RELEASES_LATEST_URL: &str = "https://github.com/XiaoXie0627/TokenBar/releases/latest";
 const CHECK_TIMEOUT_SECS: u64 = 18;
 const DOWNLOAD_TIMEOUT_SECS: u64 = 300;
 const PROGRESS_EMIT_INTERVAL_MS: u64 = 120;
@@ -93,9 +93,9 @@ pub struct UpdateManager {
     inner: Arc<Mutex<UpdaterInner>>,
 }
 
-/// Optional build-time public key override (set via `VIBEBAR_UPDATER_PUBKEY` in CI).
+/// Optional build-time public key override (set via `TOKENBAR_UPDATER_PUBKEY` in CI).
 pub fn build_time_pubkey() -> Option<&'static str> {
-    option_env!("VIBEBAR_UPDATER_PUBKEY")
+    option_env!("TOKENBAR_UPDATER_PUBKEY")
         .map(str::trim)
         .filter(|s| !s.is_empty())
 }
@@ -523,7 +523,9 @@ fn resolve_proxy_choice(
 }
 
 pub fn parse_release_tag_from_location(location: &str) -> Option<String> {
-    let (_, tail) = location.rsplit_once("/releases/tag/")?;
+    let tail = location
+        .strip_prefix(crate::GITHUB_REPO_URL)?
+        .strip_prefix("/releases/tag/")?;
     let tag = tail
         .split(['?', '#', '/'])
         .next()
@@ -576,10 +578,15 @@ fn is_current_exe_non_updatable<R: Runtime>(_app: &AppHandle<R>) -> bool {
 }
 
 fn build_reqwest_client(choice: &ProxyChoice, timeout: Duration) -> Result<reqwest::Client, String> {
+    // Manual-only builds skip the Tauri updater, which normally initializes
+    // rustls. Use the same provider and respect any existing process default.
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
     let mut builder = reqwest::Client::builder()
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent(format!("VibeBar/{}", env!("CARGO_PKG_VERSION")));
+        .user_agent(format!("TokenBar/{}", env!("CARGO_PKG_VERSION")));
 
     match choice {
         ProxyChoice::Direct => {
@@ -612,6 +619,10 @@ async fn check_latest_github_tag_fallback(choice: &ProxyChoice) -> Result<Option
             .get(reqwest::header::LOCATION)
             .and_then(|v| v.to_str().ok())
             .ok_or_else(|| format!("GitHub redirect ({status}) missing Location header"))?;
+        // GitHub sends empty repositories back to their release index.
+        if loc == format!("{}/releases", crate::GITHUB_REPO_URL) {
+            return Ok(None);
+        }
         let tag = parse_release_tag_from_location(loc)
             .ok_or_else(|| format!("Unexpected GitHub redirect target: {loc}"))?;
         return Ok(Some(tag));
@@ -689,6 +700,11 @@ async fn check_with_choice<R: Runtime>(
     app: &AppHandle<R>,
     choice: &ProxyChoice,
 ) -> Result<CheckOutcome, String> {
+    if configured_pubkey(app).is_none() {
+        return check_latest_github_tag_fallback(choice)
+            .await
+            .map(CheckOutcome::TagFallback);
+    }
     let updater = build_updater(app, choice, Duration::from_secs(CHECK_TIMEOUT_SECS))?;
     match updater.check().await {
         Ok(opt) => Ok(CheckOutcome::Manifest(opt)),
@@ -1028,7 +1044,7 @@ impl UpdateManager {
         #[cfg(target_os = "macos")]
         if is_current_exe_non_updatable(app) {
             return Err(
-                "Please move VibeBar.app to a writable Applications folder before running in-app updates."
+                "Please move TokenBar.app to a writable Applications folder before running in-app updates."
                     .to_string(),
             );
         }
@@ -1340,23 +1356,34 @@ mod tests {
     }
 
     #[test]
+    fn manual_only_update_client_works_without_tauri_initialization() {
+        for choice in [ProxyChoice::Direct, ProxyChoice::SystemDefault] {
+            let client = build_reqwest_client(&choice, Duration::from_secs(1)).unwrap();
+            let request = client.get(GITHUB_RELEASES_LATEST_URL).build().unwrap();
+            assert_eq!(request.url().scheme(), "https");
+        }
+    }
+
+    #[test]
     fn parses_release_tag_from_github_redirect() {
+        assert_eq!(parse_release_tag_from_location("https://github.com/other/repo/releases/tag/v9.0.0"), None);
+        assert_eq!(GITHUB_RELEASES_LATEST_URL, format!("{}/releases/latest", crate::GITHUB_REPO_URL));
         assert_eq!(
             parse_release_tag_from_location(
-                "https://github.com/NanmiCoder/VibeBar/releases/tag/v0.2.0"
+                "https://github.com/XiaoXie0627/TokenBar/releases/tag/v0.2.0"
             )
             .as_deref(),
             Some("0.2.0")
         );
         assert_eq!(
             parse_release_tag_from_location(
-                "https://github.com/NanmiCoder/VibeBar/releases/tag/0.1.7?foo=1"
+                "https://github.com/XiaoXie0627/TokenBar/releases/tag/0.1.7?foo=1"
             )
             .as_deref(),
             Some("0.1.7")
         );
         assert_eq!(
-            parse_release_tag_from_location("https://github.com/NanmiCoder/VibeBar/releases"),
+            parse_release_tag_from_location("https://github.com/XiaoXie0627/TokenBar/releases"),
             None
         );
     }
@@ -1536,14 +1563,14 @@ mod tests {
     #[test]
     fn detects_macos_translocated_paths_without_blocking_external_volumes() {
         assert!(is_macos_translocated_path(Path::new(
-            "/private/var/folders/xx/AppTranslocation/ABC/d/VibeBar.app/Contents/MacOS/vibebar"
+            "/private/var/folders/xx/AppTranslocation/ABC/d/TokenBar.app/Contents/MacOS/tokenbar"
         )));
         // Writable external SSDs mounted under /Volumes must NOT be rejected by path prefix alone
         assert!(!is_macos_translocated_path(Path::new(
-            "/Volumes/ExternalSSD/VibeBar.app/Contents/MacOS/vibebar"
+            "/Volumes/ExternalSSD/TokenBar.app/Contents/MacOS/tokenbar"
         )));
         assert!(!is_macos_translocated_path(Path::new(
-            "/Applications/VibeBar.app/Contents/MacOS/vibebar"
+            "/Applications/TokenBar.app/Contents/MacOS/tokenbar"
         )));
     }
 }

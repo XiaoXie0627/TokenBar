@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg"
      width="1200" height="464" viewBox="0 0 1200 464"
      role="img" aria-labelledby="arch-title arch-desc">
-  <title id="arch-title">VibeBar Technical Architecture and Zero-OAuth Trust Boundary</title>
-  <desc id="arch-desc">Three-stage Swiss Bento architecture showing VibeBar Desktop (Tauri v2 UI with 6-provider sidebar, 180-degree vermilion gauge, Share Studio, Rust core, and unified incremental token index), local official CLI adapters (agy, codex, claude, grok, kimi, mmx), a strict Zero-OAuth Trust Wall, and unmodified official CLI binaries.</desc>
+  <title id="arch-title">TokenBar Technical Architecture and Zero-OAuth Trust Boundary</title>
+  <desc id="arch-desc">Three-stage Swiss Bento architecture showing TokenBar Desktop (Tauri v2 UI with 6-provider sidebar, 180-degree vermilion gauge, Share Studio, Rust core, and unified incremental token index), local official CLI adapters (agy, codex, claude, grok, kimi, mmx), a strict Zero-OAuth Trust Wall, and unmodified official CLI binaries.</desc>
 
   <defs>
     <radialGradient id="arch-obs-glow" cx="88%" cy="10%" r="58%">
@@ -27,9 +27,9 @@
     <line x1="32" y1="68" x2="1168" y2="68" stroke="#E2E5EB" stroke-width="1"/>
   </g>
 
-  <!-- Zone 1: VibeBar Desktop -->
+  <!-- Zone 1: TokenBar Desktop -->
   <g id="zone-desktop">
-    <text x="36" y="96" fill="#5B616E" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700" letter-spacing="0.06em">01 · VIBEBAR DESKTOP (TAURI V2)</text>
+    <text x="36" y="96" fill="#5B616E" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700" letter-spacing="0.06em">01 · TOKENBAR DESKTOP (TAURI V2)</text>
 
     <!-- UI card -->
     <rect x="36" y="110" width="332" height="122" rx="16" fill="#FFFFFF" stroke="#E2E5EB" stroke-width="1.2"/>
@@ -54,7 +54,7 @@
     <text x="54" y="342" fill="#4B5563" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5">Random Jitter Scheduler + Floating Toasts</text>
     <text x="54" y="362" fill="#4B5563" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5">File-Level Incremental Index (zstd · 4w)</text>
     <text x="54" y="382" fill="#4B5563" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5">Single-Flight + 150s TTL + SWR Cache</text>
-    <text x="54" y="406" fill="#8B919D" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">0-Write Idle · ~/.config/vibebar/</text>
+    <text x="54" y="406" fill="#8B919D" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">0-Write Idle · ~/.config/tokenbar/</text>
   </g>
 
   <!-- Connector Zone 1 -> Zone 2 -->
@@ -147,6 +147,6 @@
     <line x1="860" y1="336" x2="1144" y2="336" stroke="#262932" stroke-width="1"/>
     <text x="860" y="358" fill="#4ADE80" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700">✓ Keychain &amp; OAuth stay official-only</text>
     <text x="860" y="378" fill="#D1D5DB" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">Original TLS fingerprint &amp; User-Agent</text>
-    <text x="860" y="398" fill="#9CA3AF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">Zero credentials ever touch VibeBar</text>
+    <text x="860" y="398" fill="#9CA3AF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">Zero credentials ever touch TokenBar</text>
   </g>
 </svg>

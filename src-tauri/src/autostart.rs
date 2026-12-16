@@ -11,12 +11,12 @@ use std::path::{Path, PathBuf};
 pub const AUTOSTART_ARG: &str = "--autostart";
 
 #[cfg(target_os = "macos")]
-const AUTOSTART_APP_NAME: &str = "io.github.vibebar.desktop";
+const AUTOSTART_APP_NAME: &str = "io.github.xiaoxie0627.tokenbar";
 #[cfg(not(target_os = "macos"))]
-const AUTOSTART_APP_NAME: &str = "VibeBar";
+const AUTOSTART_APP_NAME: &str = "TokenBar";
 
 #[cfg(target_os = "macos")]
-const MACOS_BUNDLE_ID: &str = "io.github.vibebar.desktop";
+const MACOS_BUNDLE_ID: &str = "io.github.xiaoxie0627.tokenbar";
 #[cfg(target_os = "macos")]
 const MACOS_LAUNCH_AGENT_EXTRA: &str = "<key>ProcessType</key>\n  <string>Interactive</string>";
 
@@ -277,39 +277,39 @@ mod tests {
 <plist version="1.0">
   <dict>
     <key>Label</key>
-    <string>io.github.vibebar.desktop</string>
+    <string>io.github.xiaoxie0627.tokenbar</string>
     <key>ProgramArguments</key>
-    <array><string>/Applications/VibeBar &amp; Co.app/Contents/MacOS/vibebar</string></array>
+    <array><string>/Applications/TokenBar &amp; Co.app/Contents/MacOS/tokenbar</string></array>
     <key>RunAtLoad</key>
     <true/>
   </dict>
 </plist>"#;
         assert_eq!(
             extract_macos_plist_program_path(xml).as_deref(),
-            Some("/Applications/VibeBar & Co.app/Contents/MacOS/vibebar")
+            Some("/Applications/TokenBar & Co.app/Contents/MacOS/tokenbar")
         );
     }
 
     #[test]
     fn extracts_xdg_exec_path_quoted_and_unquoted() {
-        let unquoted = "[Desktop Entry]\nName=VibeBar\nExec=/usr/bin/vibebar \n";
+        let unquoted = "[Desktop Entry]\nName=TokenBar\nExec=/usr/bin/tokenbar \n";
         assert_eq!(
             extract_xdg_exec_path(unquoted).as_deref(),
-            Some("/usr/bin/vibebar")
+            Some("/usr/bin/tokenbar")
         );
 
         let quoted =
-            "[Desktop Entry]\nName=VibeBar\nExec=\"/home/user/My Apps/VibeBar.AppImage\" \n";
+            "[Desktop Entry]\nName=TokenBar\nExec=\"/home/user/My Apps/TokenBar.AppImage\" \n";
         assert_eq!(
             extract_xdg_exec_path(quoted).as_deref(),
-            Some("/home/user/My Apps/VibeBar.AppImage")
+            Some("/home/user/My Apps/TokenBar.AppImage")
         );
     }
 
     #[test]
     fn linux_appimage_env_only_overrides_when_absolute_and_existing() {
-        let fallback = PathBuf::from("/usr/bin/vibebar");
-        let missing = OsStr::new("/nonexistent/VibeBar.AppImage");
+        let fallback = PathBuf::from("/usr/bin/tokenbar");
+        let missing = OsStr::new("/nonexistent/TokenBar.AppImage");
         assert_eq!(resolve_linux_appimage_or_exe(Some(missing), fallback.clone()), fallback);
         assert_eq!(resolve_linux_appimage_or_exe(None, fallback.clone()), fallback);
 
@@ -324,7 +324,7 @@ mod tests {
     fn reconciles_only_when_registered_path_is_different_and_missing() {
         let current = std::env::current_exe().unwrap();
         assert!(!should_reconcile_registered_path(&current, &current));
-        let missing = PathBuf::from("/definitely/missing/VibeBar.app/Contents/MacOS/vibebar");
+        let missing = PathBuf::from("/definitely/missing/TokenBar.app/Contents/MacOS/tokenbar");
         assert!(should_reconcile_registered_path(&missing, &current));
     }
 
@@ -340,7 +340,7 @@ mod tests {
     fn macos_launch_agent_enable_validate_and_disable_roundtrip() {
         let exe = resolve_launch_executable_path().expect("resolve exe");
         let exe_str = exe.to_str().expect("utf8 exe path");
-        let test_label = format!("io.github.vibebar.desktop.test.{}", std::process::id());
+        let test_label = format!("io.github.xiaoxie0627.tokenbar.test.{}", std::process::id());
         let plist_path = dirs::home_dir()
             .expect("home dir")
             .join("Library")
@@ -395,8 +395,8 @@ mod tests {
 
     #[test]
     fn detects_autostart_cli_flag() {
-        assert!(!has_autostart_arg(["vibebar"]));
-        assert!(has_autostart_arg(["vibebar", AUTOSTART_ARG]));
-        assert!(!has_autostart_arg(["vibebar", "--autostart=false"]));
+        assert!(!has_autostart_arg(["tokenbar"]));
+        assert!(has_autostart_arg(["tokenbar", AUTOSTART_ARG]));
+        assert!(!has_autostart_arg(["tokenbar", "--autostart=false"]));
     }
 }

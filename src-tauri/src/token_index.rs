@@ -148,7 +148,7 @@ impl ScanRoots {
             desktop: desktop_usage::Roots::new(
                 Some(home),
                 Some(&home.join("AppData/Local")),
-                &home.join("vibebar"),
+                &home.join("tokenbar"),
             ),
             codex_dir: Some(home.join(".codex")),
             claude_projects_dir: Some(home.join(".claude").join("projects")),
@@ -3908,7 +3908,7 @@ mod tests {
     fn make_temp_test_dir(prefix: &str) -> PathBuf {
         let seq = TEST_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = env::temp_dir().join(format!(
-            "vibebar-{prefix}-{}-{}",
+            "tokenbar-{prefix}-{}-{}",
             std::process::id(),
             seq
         ));

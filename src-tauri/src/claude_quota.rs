@@ -1526,7 +1526,7 @@ pub fn fetch_live_quota(
 
     let sandbox_dir = dirs::config_dir()
         .unwrap_or_else(env::temp_dir)
-        .join("vibebar")
+        .join("tokenbar")
         .join("pty-sandbox");
     let sandbox_dir = if fs::create_dir_all(&sandbox_dir).is_ok() {
         sandbox_dir

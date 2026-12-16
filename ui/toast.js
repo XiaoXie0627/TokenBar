@@ -2,7 +2,7 @@
   const { invoke } = window.__TAURI__.core;
   const { listen } = window.__TAURI__.event;
 
-  const APP_THEME_STORAGE_KEY = "vibebar.appTheme";
+  const APP_THEME_STORAGE_KEY = "tokenbar.appTheme";
   const AUTO_DISMISS_MS = 8000;
   let dismissTimer = null;
   let remainingMs = AUTO_DISMISS_MS;

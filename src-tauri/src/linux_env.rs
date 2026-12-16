@@ -85,7 +85,7 @@ fn desktop_path(home: &Path, inherited: &OsStr, var: impl Fn(&str) -> Option<Pat
 }
 
 // AppImage's AppRun injects its own binaries and shared libraries. Keep those
-// inside VibeBar/WebKit, never in a host CLI, browser or file manager.
+// inside TokenBar/WebKit, never in a host CLI, browser or file manager.
 fn host_overrides(path: Option<&OsStr>) -> Vec<(&'static str, Option<OsString>)> {
     let Some(root) = env::var_os("APPDIR").map(PathBuf::from) else {
         return Vec::new();
@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn desktop_path_fills_missing_tools_after_inherited_search_dirs() {
-        let home = env::temp_dir().join(format!("vibebar-linux-path-{}", std::process::id()));
+        let home = env::temp_dir().join(format!("tokenbar-linux-path-{}", std::process::id()));
         std::fs::create_dir(&home).unwrap();
         let bins = [
             "npm/bin",
@@ -227,11 +227,11 @@ mod tests {
     #[test]
     fn extracted_apprun_is_identified_without_an_image_file() {
         let root = Path::new("/home/test/squashfs-root");
-        assert!(is_bundle_executable(root, &root.join("usr/bin/vibebar")));
-        assert!(!is_bundle_executable(root, Path::new("/usr/bin/vibebar")));
+        assert!(is_bundle_executable(root, &root.join("usr/bin/tokenbar")));
+        assert!(!is_bundle_executable(root, Path::new("/usr/bin/tokenbar")));
         assert!(!is_bundle_executable(
             Path::new("/"),
-            Path::new("/usr/bin/vibebar")
+            Path::new("/usr/bin/tokenbar")
         ));
     }
 

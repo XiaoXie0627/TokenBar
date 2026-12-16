@@ -846,7 +846,7 @@ pub fn fetch_grok_quota(
                     "protocolVersion": 1,
                     "clientCapabilities": {},
                     "clientInfo": {
-                        "name": "vibebar",
+                        "name": "tokenbar",
                         "version": env!("CARGO_PKG_VERSION")
                     }
                 }

@@ -16,7 +16,7 @@
 //!     across files by `id:timestamp_ms`.
 //! - Usage accounting matches `command-code` (`toAcpUsage` & `estimateCatalogCostUsd`, Vercel AI SDK
 //!   v6 `totalUsage`): `inputTokens` is cache-inclusive (`totalTokens = inputTokens + outputTokens`),
-//!   `cacheWriteTokens1h` is a subset of `cacheWriteTokens`, and we normalize cleanly to VibeBar's
+//!   `cacheWriteTokens1h` is a subset of `cacheWriteTokens`, and we normalize cleanly to TokenBar's
 //!   4-part sum invariant (`input_tokens = uncached + cache_write`, `cached_input_tokens = cache_read`,
 //!   with a safe disjoint fallback if `inputTokens < cacheReadTokens + cacheWriteTokens`).
 
@@ -391,7 +391,7 @@ fn default_configured_model(path: &Path) -> Option<String> {
     None
 }
 
-/// Normalize a Command Code `usage` object into VibeBar's 4-part invariant:
+/// Normalize a Command Code `usage` object into TokenBar's 4-part invariant:
 /// `(input_tokens, cached_input_tokens, output_tokens, reasoning_tokens)`.
 ///
 /// Verified against `command-code` `toAcpUsage` & `estimateCatalogCostUsd` (Vercel AI SDK v6):
@@ -786,7 +786,7 @@ mod tests {
     fn temp_test_dir(tag: &str) -> PathBuf {
         let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = env::temp_dir().join(format!(
-            "vibebar-commandcode-test-{tag}-{}-{seq}",
+            "tokenbar-commandcode-test-{tag}-{}-{seq}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
@@ -839,7 +839,7 @@ mod tests {
         let rec = &records[0];
         assert_eq!(rec.model, "MiniMaxAI/MiniMax-M2.5");
         // Inclusive inputTokens=10000 (net=1800 + cache_read=7000 + cache_write=1200):
-        // VibeBar stores input_tokens = net + cache_write = 3000, cached_input_tokens = 7000
+        // TokenBar stores input_tokens = net + cache_write = 3000, cached_input_tokens = 7000
         assert_eq!(rec.input_tokens, 3000);
         assert_eq!(rec.cached_input_tokens, 7000);
         assert_eq!(rec.output_tokens, 500);

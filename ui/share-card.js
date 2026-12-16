@@ -7,7 +7,7 @@
     '-apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", "Helvetica Neue", sans-serif';
   const FONT_MONO = '"SF Mono", ui-monospace, Menlo, Consolas, monospace';
 
-  const GITHUB_REPO_DISPLAY = "github.com/NanmiCoder/VibeBar";
+  const GITHUB_REPO_DISPLAY = "github.com/XiaoXie0627/TokenBar";
   const GITHUB_OCTOCAT_PATH_D =
     "M8 1.2a6.8 6.8 0 0 0-2.15 13.25c.34.06.47-.15.47-.33v-1.27c-1.91.42-2.31-.81-2.31-.81-.31-.8-.76-1.01-.76-1.01-.62-.43.05-.42.05-.42.69.05 1.05.71 1.05.71.61 1.05 1.6.75 1.99.57.06-.44.24-.75.43-.92-1.52-.17-3.13-.76-3.13-3.4 0-.75.27-1.36.71-1.84-.07-.17-.31-.87.07-1.82 0 0 .58-.19 1.89.7a6.5 6.5 0 0 1 3.44 0c1.31-.89 1.89-.7 1.89-.7.38.95.14 1.65.07 1.82.44.48.71 1.09.71 1.84 0 2.65-1.61 3.23-3.14 3.4.25.21.47.63.47 1.28v1.9c0 .18.12.4.47.33A6.8 6.8 0 0 0 8 1.2Z";
   let cachedGithubPath2D = null;
@@ -1857,7 +1857,7 @@
       }
     });
 
-    // 8. Clear Bottom Footer: Left GitHub Logo + Repo URL Pill, Right VibeBar Maker's Stamp
+    // 8. Clear Bottom Footer: Left GitHub Logo + Repo URL Pill, Right TokenBar Maker's Stamp
     const wmLeft = 64;
     const wmRight = 896;
     const wmCy = 553;
@@ -1899,14 +1899,14 @@
     ctx.fillText(GITHUB_REPO_DISPLAY, ghIconX + ghIconSize + ghGap, wmCy + 0.5);
     ctx.restore();
 
-    // 8b. Bottom-Right: Crisp VibeBar Maker's Stamp
+    // 8b. Bottom-Right: Crisp TokenBar Maker's Stamp
     ctx.save();
     ctx.font = `700 12.5px ${FONT_SANS}`;
     ctx.fillStyle = th.footerBrand;
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
-    ctx.fillText("VibeBar", wmRight, wmCy + 0.5);
-    const wordW = ctx.measureText("VibeBar").width;
+    ctx.fillText("TokenBar", wmRight, wmCy + 0.5);
+    const wordW = ctx.measureText("TokenBar").width;
 
     const markSize = 15;
     const markX = wmRight - wordW - 6 - markSize;
@@ -1952,7 +1952,7 @@
     return offscreen.toDataURL("image/png");
   }
 
-  window.VibeBarShareCard = {
+  window.TokenBarShareCard = {
     LOGICAL_W,
     LOGICAL_H,
     EXPORT_SCALE,

@@ -159,7 +159,7 @@ pub fn find_kimi_binary(custom_path: Option<&str>) -> Result<PathBuf, String> {
 fn kimi_sandbox_dir() -> PathBuf {
     let dir = dirs::config_dir()
         .unwrap_or_else(env::temp_dir)
-        .join("vibebar")
+        .join("tokenbar")
         .join("kimi-sandbox");
     let _ = fs::create_dir_all(&dir);
     dir
@@ -764,10 +764,10 @@ pub fn fetch_kimi_quota(custom_path: Option<&str>, timeout: Duration) -> Result<
             let mut c = CommandBuilder::new(comspec);
             // Pass the `.cmd`/`.bat` path via an environment variable so `cmd.exe` executes
             // it safely even when the path contains spaces, `&`, `(`, `)`, or `%`.
-            c.env("VIBEBAR_PTY_BIN", &binary);
+            c.env("TOKENBAR_PTY_BIN", &binary);
             c.arg("/D");
             c.arg("/C");
-            c.arg("call \"%VIBEBAR_PTY_BIN%\"");
+            c.arg("call \"%TOKENBAR_PTY_BIN%\"");
             c
         } else {
             CommandBuilder::new(&binary)

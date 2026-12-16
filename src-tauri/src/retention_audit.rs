@@ -480,7 +480,7 @@ mod tests {
     fn temp_home(tag: &str) -> PathBuf {
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = env::temp_dir().join(format!(
-            "vibebar-retention-{tag}-{}-{n}",
+            "tokenbar-retention-{tag}-{}-{n}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);

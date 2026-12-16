@@ -7,9 +7,9 @@
 //! - TRAE CLI 2.0 is built on `codex-rs` and persists session transcripts under `$TRAECLI_HOME`
 //!   (falling back to `$TRAE_HOME/cli`, `$TRAEX_HOME/cli`, then `~/.trae/cli`) inside `sessions/`
 //!   (`YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` & `.jsonl.zst`) and `archived_sessions/`.
-//! - Reuses VibeBar's Codex rollout parser (`codex_quota`) so cumulative vs per-turn `token_count`,
+//! - Reuses TokenBar's Codex rollout parser (`codex_quota`) so cumulative vs per-turn `token_count`,
 //!   `token_usage_record`, prompt cache reads, reasoning tokens, and cross-file `response_id` dedup
-//!   all uphold VibeBar's exact 4-part sum invariant.
+//!   all uphold TokenBar's exact 4-part sum invariant.
 
 use chrono::{NaiveDate, Utc};
 use std::collections::HashSet;
@@ -376,7 +376,7 @@ mod tests {
     fn temp_test_dir(tag: &str) -> PathBuf {
         let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = env::temp_dir().join(format!(
-            "vibebar-trae-test-{tag}-{}-{seq}",
+            "tokenbar-trae-test-{tag}-{}-{seq}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);

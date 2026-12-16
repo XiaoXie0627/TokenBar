@@ -4,7 +4,7 @@
 
   const $ = (id) => document.getElementById(id);
 
-  const APP_THEME_STORAGE_KEY = "vibebar.appTheme";
+  const APP_THEME_STORAGE_KEY = "tokenbar.appTheme";
   let activeSeq = null;
   let currentThemePref = normalizeThemePref(document.documentElement?.dataset?.themePref);
 
@@ -227,7 +227,7 @@
     // Active provider header
     const iconEl = $("hp-prov-icon");
     iconEl.src = PROVIDER_ICONS[payload.provider] || PROVIDER_ICONS.antigravity;
-    $("hp-prov-name").textContent = payload.provider_name || "VibeBar";
+    $("hp-prov-name").textContent = payload.provider_name || "TokenBar";
 
     const planEl = $("hp-plan-chip");
     if (payload.plan) {

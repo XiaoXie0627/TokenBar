@@ -44,7 +44,7 @@ function startStaticServer(rootDir) {
 /**
  * Injected before page scripts run: provides a deterministic in-memory mock of
  * `window.__TAURI__.core.invoke` and `window.__TAURI__.event.listen` matching
- * VibeBar's exact Rust command signatures.
+ * TokenBar's exact Rust command signatures.
  */
 function installMockTauriInitScript(mockOptions = {}) {
   const opts = mockOptions || {};
@@ -72,7 +72,7 @@ function installMockTauriInitScript(mockOptions = {}) {
     source: `official_${provider}_cli`,
     agy_binary: `/usr/local/bin/${provider}`,
     cli_version: "1.4.2",
-    account: `${provider}@vibebar.dev`,
+    account: `${provider}@tokenbar.dev`,
     plan,
     fetched_at: nowIso,
     cached: false,
@@ -324,7 +324,7 @@ function installMockTauriInitScript(mockOptions = {}) {
     show_tray_title: true,
     show_tray_tokens: true,
     tray_provider: "active",
-    tray_quota_providers: [],
+    tray_quota_providers: opts.trayProviders || [],
     tray_quota_metric: "weekly",
     pinned: false,
     hide_dock_icon: !!opts.trayOnly,
@@ -916,12 +916,12 @@ function installMockTauriInitScript(mockOptions = {}) {
     tray_available: opts.trayAvailable !== false,
   });
 
-  window.__VIBEBAR_E2E_LOG__ = [];
-  window.__VIBEBAR_E2E_SET_TRAY__ = (available) => {
+  window.__TOKENBAR_E2E_LOG__ = [];
+  window.__TOKENBAR_E2E_SET_TRAY__ = (available) => {
     opts.trayAvailable = available;
     emit("quota-state-updated", getAppState());
   };
-  window.__VIBEBAR_E2E_INSTALL_PROVIDER__ = (pid) => {
+  window.__TOKENBAR_E2E_INSTALL_PROVIDER__ = (pid) => {
     if (!providers[pid]) return;
     providers[pid].detected_path = `/usr/local/bin/${pid === "antigravity" ? "agy" : pid}`;
     providers[pid].snapshot = makeProviderSnapshot(
@@ -934,7 +934,7 @@ function installMockTauriInitScript(mockOptions = {}) {
     );
   };
 
-  window.__VIBEBAR_E2E_EMIT_PROVIDER_PATCH__ = (pid, patch) => {
+  window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__ = (pid, patch) => {
     if (providers[pid] && patch && typeof patch === "object") {
       Object.assign(providers[pid], patch);
     }
@@ -946,7 +946,7 @@ function installMockTauriInitScript(mockOptions = {}) {
   window.__TAURI__ = {
     core: {
       invoke: async (cmd, args = {}) => {
-        window.__VIBEBAR_E2E_LOG__.push({ cmd, args });
+        window.__TOKENBAR_E2E_LOG__.push({ cmd, args });
         switch (cmd) {
           case "cancel_replay":
             return null;
@@ -967,7 +967,7 @@ function installMockTauriInitScript(mockOptions = {}) {
             upload.size += data.length;
             if (upload.size < args.total) return null;
             window.replayVideo = { size: upload.size, chunks: upload.chunks, signature: upload.signature };
-            return opts.replayPath || "Downloads/VibeBar-Replay.mp4";
+            return opts.replayPath || "Downloads/TokenBar-Replay.mp4";
           }
           case "build_replay": {
             if (opts.replayEmpty) return { sources: [] };
@@ -1105,7 +1105,7 @@ function installMockTauriInitScript(mockOptions = {}) {
           case "get_update_status":
             if (opts.updateStatus) return opts.updateStatus;
             return {
-              current_version: "0.1.17",
+              current_version: "0.2.0",
               status: "idle",
               latest_version: null,
               release_notes: null,
@@ -1213,7 +1213,7 @@ function installMockTauriInitScript(mockOptions = {}) {
   };
 }
 
-describe("VibeBar UI Headless Chromium E2E", () => {
+describe("TokenBar UI Headless Chromium E2E", () => {
   let server;
   let baseUrl;
   let browser;
@@ -1267,7 +1267,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
   it("opens Replay without scanning, then reports exact annual tokens independently of price coverage", async () => {
     const {context,page,errors} = await openPage("index.html", {width:720,height:440});
     try {
-      const scans = () => page.evaluate(() => window.__VIBEBAR_E2E_LOG__.filter(e=>e.cmd==="build_replay"));
+      const scans = () => page.evaluate(() => window.__TOKENBAR_E2E_LOG__.filter(e=>e.cmd==="build_replay"));
       await page.click("#btn-replay");
       assert.equal((await scans()).length,0);
       assert.equal(await page.isChecked("#replay-stories"),false);
@@ -1347,15 +1347,15 @@ describe("VibeBar UI Headless Chromium E2E", () => {
   });
 
   for (const [platform, label, replayPath] of [
-    ["Linux x86_64", "打开所在文件夹", "/home/test/下载/VibeBar-Replay.mp4"],
-    ["MacIntel", "在 Finder 中显示", "/Users/Test User/Downloads/VibeBar-Replay.mp4"],
-    ["Win32", "在文件资源管理器中显示", "C:\\Users\\Test User\\Downloads\\我的视频\\VibeBar-Replay.mp4"],
+    ["Linux x86_64", "打开所在文件夹", "/home/test/下载/TokenBar-Replay.mp4"],
+    ["MacIntel", "在 Finder 中显示", "/Users/Test User/Downloads/TokenBar-Replay.mp4"],
+    ["Win32", "在文件资源管理器中显示", "C:\\Users\\Test User\\Downloads\\我的视频\\TokenBar-Replay.mp4"],
   ]) {
     it(`reveals only successful exports on request and never saves cancelled videos on ${platform}`, async () => {
       const viewport = platform === "Win32" ? { width: 720, height: 440 } : undefined;
       const { context, page, errors } = await openPage("index.html", viewport, { platform, replayPath });
       try {
-        const reveals = () => page.evaluate(() => window.__VIBEBAR_E2E_LOG__
+        const reveals = () => page.evaluate(() => window.__TOKENBAR_E2E_LOG__
           .filter(e => e.cmd === "reveal_replay_video").map(e => e.args));
         // Exercise the real canvas and soundtrack with a short timeline. Browser
         // codecs differ across CI hosts, so mock only the MediaRecorder boundary.
@@ -1406,10 +1406,10 @@ describe("VibeBar UI Headless Chromium E2E", () => {
         const first = await page.evaluate(() => window.replayUpload.id);
         await page.evaluate(() => { window.replayRevealError = "Missing"; });
         await page.click("#replay-reveal");
-        assert.match(await page.innerText("#replay-status"), /已移动或删除.*VibeBar-Replay\.mp4/);
+        assert.match(await page.innerText("#replay-status"), /已移动或删除.*TokenBar-Replay\.mp4/);
         await page.evaluate(() => { window.replayRevealError = null; });
         await page.click("#replay-reveal");
-        assert.match(await page.innerText("#replay-status"), /^已保存到 .*VibeBar-Replay\.mp4/);
+        assert.match(await page.innerText("#replay-status"), /^已保存到 .*TokenBar-Replay\.mp4/);
         assert.deepEqual(await reveals(), [{ uploadId: first }, { uploadId: first }]);
         await page.click("#replay-save");
         assert.equal(await page.isVisible("#replay-reveal"), false);
@@ -1586,7 +1586,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
         const c = document.getElementById("share-canvas");
         const ctx = c.getContext("2d");
         // Verify 26-week 180D model + export PNG works in both light & dark themes
-        const pngLight = window.VibeBarShareCard.exportPngDataUrl({
+        const pngLight = window.TokenBarShareCard.exportPngDataUrl({
           report: {
             today: "2026-12-09",
             days_scanned: 189,
@@ -1600,7 +1600,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
           theme: "alabaster",
           lang: "zh",
         });
-        const model180 = window.VibeBarShareCard.buildShareModel(
+        const model180 = window.TokenBarShareCard.buildShareModel(
           { today: "2026-12-09", daily: [] },
           "all",
           "180d",
@@ -1749,7 +1749,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
 
       await page.click("#btn-inline-install");
       const installCalls1 = await page.evaluate(() =>
-        window.__VIBEBAR_E2E_LOG__.filter((e) => e.cmd === "open_provider_install_page"),
+        window.__TOKENBAR_E2E_LOG__.filter((e) => e.cmd === "open_provider_install_page"),
       );
       assert.deepEqual(installCalls1[installCalls1.length - 1]?.args, {
         provider: "antigravity",
@@ -1768,7 +1768,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
       await page.waitForSelector("#btn-models-install");
       await page.click("#btn-models-install");
       const installCalls2 = await page.evaluate(() =>
-        window.__VIBEBAR_E2E_LOG__.filter((e) => e.cmd === "open_provider_install_page"),
+        window.__TOKENBAR_E2E_LOG__.filter((e) => e.cmd === "open_provider_install_page"),
       );
       assert.equal(installCalls2.length, 2);
 
@@ -1781,7 +1781,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
       await page.waitForSelector("#cli-install-codex.hidden", { state: "hidden" });
       await page.click("#cli-install-agy");
       const installCalls3 = await page.evaluate(() =>
-        window.__VIBEBAR_E2E_LOG__.filter((e) => e.cmd === "open_provider_install_page"),
+        window.__TOKENBAR_E2E_LOG__.filter((e) => e.cmd === "open_provider_install_page"),
       );
       assert.equal(installCalls3.length, 3);
 
@@ -1799,7 +1799,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
       await page.click("#nav-overview");
       await page.waitForSelector("#view-overview:not(.hidden)");
       await page.waitForSelector("#btn-inline-recheck");
-      await page.evaluate(() => window.__VIBEBAR_E2E_INSTALL_PROVIDER__("antigravity"));
+      await page.evaluate(() => window.__TOKENBAR_E2E_INSTALL_PROVIDER__("antigravity"));
       await page.click("#btn-inline-recheck");
       await page.waitForFunction(
         () => (document.querySelector(".gauge-num")?.textContent || "").includes("78"),
@@ -1874,7 +1874,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
         assert.equal(await policy.inputValue(), value);
         assert.equal(await page.textContent("#help-refresh"), help);
         const saved = await page.evaluate(() =>
-          window.__VIBEBAR_E2E_LOG__.filter((e) => e.cmd === "update_settings").at(-1).args.settings,
+          window.__TOKENBAR_E2E_LOG__.filter((e) => e.cmd === "update_settings").at(-1).args.settings,
         );
         const [mode, preset] = value.split(":");
         assert.equal(saved.refresh_mode, mode);
@@ -1906,9 +1906,43 @@ describe("VibeBar UI Headless Chromium E2E", () => {
       assert.equal(await page.isVisible("#btn-install-update"), false);
       assert.match(await page.textContent("#update-status-text"), /0\.1\.17.*Release/);
       await page.click("#btn-open-release");
-      const calls = await page.evaluate(() => window.__VIBEBAR_E2E_LOG__.map((event) => event.cmd));
+      const calls = await page.evaluate(() => window.__TOKENBAR_E2E_LOG__.map((event) => event.cmd));
       assert.ok(calls.includes("open_release_page"));
       assert.ok(!calls.includes("download_and_install_update"));
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("previews three Ubuntu quotas, retains all pins and persists the metric", async () => {
+    const { context, page, errors } = await openPage("index.html", undefined, {
+      platform: "Linux x86_64", trayProviders: ["codex", "claude", "grok", "kimi"],
+    });
+    try {
+      await page.click("#nav-settings");
+      await page.click("#tab-settings-menubar");
+      const panel = page.locator("#tray-preview-strip");
+      assert.deepEqual(await panel.locator("[data-preview-provider]").evaluateAll(
+        (nodes) => nodes.map((node) => node.dataset.previewProvider)), ["codex", "claude", "grok"]);
+      assert.match(await panel.innerText(), /Codex .* · Claude .* · Grok /);
+      assert.equal(await page.locator("#tray-provider-chips .active").count(), 4);
+      assert.match(await page.textContent("#help-tray-display"), /前 3 款.*全部 4 款/);
+      for (const metric of ["session", "lowest", "weekly"]) {
+        await page.click("#btn-tray-metric-" + metric);
+        await page.waitForSelector(`#btn-tray-metric-${metric}[aria-checked="true"]`);
+        const saved = await page.evaluate(() =>
+          window.__TOKENBAR_E2E_LOG__.filter((e) => e.cmd === "update_settings").at(-1).args);
+        assert.equal((saved.patch || saved.settings).tray_quota_metric, metric);
+      }
+      if (process.env.TOKENBAR_SCREENSHOT_DIR) {
+        await page.screenshot({ path: path.join(process.env.TOKENBAR_SCREENSHOT_DIR, "linux-custom.png") });
+      }
+      await page.click("#btn-tray-mode-off");
+      assert.equal(await panel.locator("[data-preview-provider]").count(), 0);
+      assert.equal(await panel.locator("[data-preview-tokens]").count(), 1);
+      await page.locator("#opt-tray-tokens").uncheck({ force: true });
+      await page.waitForSelector("[data-preview-tokens]", { state: "detached" });
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
@@ -1929,9 +1963,9 @@ describe("VibeBar UI Headless Chromium E2E", () => {
       assert.equal(await page.isVisible("#btn-minimize"), true);
       await page.click("#tab-settings-menubar");
       assert.equal(await page.textContent("#lbl-tab-menubar"), "系统托盘");
-      assert.equal(await page.textContent("#lbl-tray-preview"), "托盘摘要");
+      assert.equal(await page.textContent("#lbl-tray-preview"), "顶栏预览");
       assert.match(await page.textContent("#help-tray-display"), /最小化到任务栏/);
-      await page.evaluate(() => window.__VIBEBAR_E2E_SET_TRAY__(true));
+      await page.evaluate(() => window.__TOKENBAR_E2E_SET_TRAY__(true));
       await page.waitForSelector("#btn-minimize.hidden", { state: "hidden" });
       assert.equal(await toggle.isEnabled(), true);
       assert.equal(await toggle.isChecked(), true);
@@ -1939,13 +1973,13 @@ describe("VibeBar UI Headless Chromium E2E", () => {
       await page.click("#tab-settings-general");
       await page.click('#language-segmented [data-lang="en"]');
       await page.waitForFunction(() => document.querySelector("#lbl-tab-menubar").textContent === "System Tray");
-      const screenshots = process.env.VIBEBAR_SCREENSHOT_DIR;
+      const screenshots = process.env.TOKENBAR_SCREENSHOT_DIR;
       await page.click("#tab-settings-menubar");
       if (screenshots) {
         await page.screenshot({ path: path.join(screenshots, "linux-tray.png"), animations: "disabled" });
       }
       await page.click("#tab-settings-general");
-      await page.evaluate(() => window.__VIBEBAR_E2E_SET_TRAY__(false));
+      await page.evaluate(() => window.__TOKENBAR_E2E_SET_TRAY__(false));
       await page.waitForSelector("#btn-minimize:not(.hidden)");
       assert.equal(await toggle.isDisabled(), true);
       assert.match(await page.textContent("#sub-hide-dock-icon"), /No system tray/);
@@ -1967,7 +2001,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
 
       // Startup reveal passes initial: true so autostart can stay quiet in tray
       const initialReveal = await page.evaluate(() =>
-        window.__VIBEBAR_E2E_LOG__.find((e) => e.cmd === "show_main_window"),
+        window.__TOKENBAR_E2E_LOG__.find((e) => e.cmd === "show_main_window"),
       );
       assert.equal(initialReveal?.args?.initial, true);
 
@@ -1975,7 +2009,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
       await page.click("#btn-minimize");
       await page.click("#btn-hide");
       const winCalls = await page.evaluate(() =>
-        window.__VIBEBAR_E2E_LOG__
+        window.__TOKENBAR_E2E_LOG__
           .filter((e) => e.cmd === "minimize_window" || e.cmd === "hide_window")
           .map((e) => e.cmd),
       );
@@ -1991,7 +2025,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
       await page.waitForFunction(() => document.getElementById("opt-hide-dock-icon")?.checked === true);
       await page.waitForSelector("#btn-minimize.hidden", { state: "hidden" });
       const lastUpdate = await page.evaluate(() => {
-        const updates = window.__VIBEBAR_E2E_LOG__.filter((e) => e.cmd === "update_settings");
+        const updates = window.__TOKENBAR_E2E_LOG__.filter((e) => e.cmd === "update_settings");
         return updates[updates.length - 1]?.args?.settings?.hide_dock_icon;
       });
       assert.equal(lastUpdate, true);
@@ -2181,11 +2215,11 @@ describe("VibeBar UI Headless Chromium E2E", () => {
         // Advance clock by +2h so relative timestamps must transition from 刚刚 -> 2h 前
         const realNow = Date.now.bind(Date);
         Date.now = () => realNow() + 2 * 3_600_000;
-        window.__VIBEBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
           refreshing: true,
           last_error: null,
         });
-        window.__VIBEBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
           refreshing: false,
           last_error: errMsg,
         });
@@ -2349,7 +2383,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
       assert.equal(await page.locator("#gauge-card [data-copy-cmd]").count(), 0);
       assert.equal(await page.isVisible("#btn-inline-settings"), false);
       await page.click("#btn-inline-install");
-      const install = await page.evaluate(() => window.__VIBEBAR_E2E_LOG__.find(e => e.cmd === "open_provider_install_page"));
+      const install = await page.evaluate(() => window.__TOKENBAR_E2E_LOG__.find(e => e.cmd === "open_provider_install_page"));
       assert.equal(install.args.provider, "doubaowork");
       await page.click("#prov-workbuddy");
       await page.waitForFunction(() => document.querySelector("#gauge-card").innerText.includes("workbuddy.db"));
@@ -2468,7 +2502,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
       await page.fill("#opt-commandcode-path", "/opt/bin/command-code");
       await page.click("#btn-save-paths");
       const lastSaved = await page.evaluate(() => {
-        const updates = window.__VIBEBAR_E2E_LOG__.filter((e) => e.cmd === "update_settings");
+        const updates = window.__TOKENBAR_E2E_LOG__.filter((e) => e.cmd === "update_settings");
         return updates[updates.length - 1]?.args?.settings || {};
       });
       assert.equal(lastSaved.custom_qoder_path, "/opt/bin/qodercli");
@@ -2577,7 +2611,7 @@ describe("VibeBar UI Headless Chromium E2E", () => {
       // Click Reveal File -> invokes allowlisted pure read-only IPC `open_cli_retention_settings`
       await page.click('#retention-guide-modal [data-retention-open="claude"]');
       await page.waitForFunction(() =>
-        window.__VIBEBAR_E2E_LOG__.some(
+        window.__TOKENBAR_E2E_LOG__.some(
           (e) => e.cmd === "open_cli_retention_settings" && e.args?.cliId === "claude",
         ),
       );

@@ -473,7 +473,7 @@ mod tests {
     use super::*;
     #[test]
     fn sorts_node_versions_by_semver_descending_not_lexicographical() {
-        let base = env::temp_dir().join(format!("vibebar-mmx-semver-test-{}", std::process::id()));
+        let base = env::temp_dir().join(format!("tokenbar-mmx-semver-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         for v in ["v9.11.2", "v18.20.1", "v22.2.0", "v22.14.0", "v20.10.0"] {
             fs::create_dir_all(base.join(v).join("bin")).unwrap();

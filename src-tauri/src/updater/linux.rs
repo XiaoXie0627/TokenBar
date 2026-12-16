@@ -33,7 +33,7 @@ pub(super) fn install_target<R: Runtime>(app: &AppHandle<R>) -> Option<Target> {
 }
 
 fn valid_image(root: &Path, exe: &Path, image: Option<&Path>) -> bool {
-    // Without APPIMAGE, the updater would replace usr/bin/vibebar inside
+    // Without APPIMAGE, the updater would replace usr/bin/tokenbar inside
     // an extracted AppDir with the entire image.
     crate::linux_env::is_bundle_executable(root, exe)
         && image.is_some_and(|p| p.is_absolute() && !p.starts_with(root) && p.is_file())
@@ -68,7 +68,7 @@ fn install_deb(
         return Err("The update is not a Debian package.".into());
     }
     let mut package = tempfile::Builder::new()
-        .prefix("vibebar-")
+        .prefix("tokenbar-")
         .suffix(".deb")
         .tempfile()
         .map_err(|e| e.to_string())?;
@@ -99,8 +99,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("squashfs-root");
         std::fs::create_dir_all(root.join("usr/bin")).unwrap();
-        let exe = root.join("usr/bin/vibebar");
-        let image = dir.path().join("VibeBar.AppImage");
+        let exe = root.join("usr/bin/tokenbar");
+        let image = dir.path().join("TokenBar.AppImage");
         std::fs::write(&exe, []).unwrap();
         assert!(!valid_image(&root, &exe, None));
         assert!(!valid_image(&root, &exe, Some(&exe)));
@@ -109,7 +109,7 @@ mod tests {
         assert!(valid_image(&root, &exe, Some(&image)));
         assert!(!valid_image(
             &root,
-            Path::new("/usr/bin/vibebar"),
+            Path::new("/usr/bin/tokenbar"),
             Some(&image)
         ));
     }

@@ -1,6 +1,6 @@
 //! Doubao Work deletes completed tasks from Chromium IndexedDB. Capture
-//! transient usage while VibeBar is running, independently of tray settings.
-//! The only writable database here belongs to VibeBar and contains no text
+//! transient usage while TokenBar is running, independently of tray settings.
+//! The only writable database here belongs to TokenBar and contains no text
 //! from the conversation, raw keys, or profile paths.
 mod context;
 mod leveldb;
