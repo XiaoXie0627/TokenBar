@@ -215,7 +215,7 @@ pub fn build_tray_render_plan(
 
         // In explicit pinned mode, keep the slot visible with an em-dash placeholder so the
         // menu bar strip does not silently drop a user-pinned provider. In follow-active mode,
-        // fall back cleanly to the plain VibeBar icon when the active CLI has no quota data yet.
+        // fall back cleanly to the plain TokenBar icon when the active CLI has no quota data yet.
         if is_pinned_mode {
             quota_items.push(TrayQuotaItem {
                 provider,
@@ -274,7 +274,7 @@ mod macos_render {
     const VALUE_ALPHA: f64 = 1.0;
     const DIVIDER_ALPHA: f64 = 0.28;
 
-    const ICON_VIBEBAR: &[u8] = include_bytes!("../icons/tray-icon.png");
+    const ICON_TOKENBAR: &[u8] = include_bytes!("../icons/tray-icon.png");
     const ICON_ANTIGRAVITY: &[u8] = include_bytes!("../icons/tray-antigravity.png");
     const ICON_CODEX: &[u8] = include_bytes!("../icons/tray-codex.png");
     const ICON_CLAUDE: &[u8] = include_bytes!("../icons/tray-claude.png");
@@ -290,7 +290,7 @@ mod macos_render {
             PROVIDER_GROK => ICON_GROK,
             PROVIDER_KIMI => ICON_KIMI,
             PROVIDER_MINIMAX => ICON_MINIMAX,
-            _ => ICON_VIBEBAR,
+            _ => ICON_TOKENBAR,
         }
     }
 
@@ -379,7 +379,7 @@ mod macos_render {
         }
         if let Some((_, _, tok_w)) = &measured_tokens {
             if measured_quota.is_empty() {
-                // Tokens-only mode: VibeBar icon + stacked Tokens / value
+                // Tokens-only mode: TokenBar icon + stacked Tokens / value
                 total_width_pt += ICON_SIZE_PT + ICON_TEXT_GAP_PT + tok_w;
             } else {
                 total_width_pt += DIVIDER_GAP_PT * 2.0 + DIVIDER_WIDTH_PT + tok_w;
@@ -443,7 +443,7 @@ mod macos_render {
 
         if let Some((label_attr, value_attr, _tok_w)) = measured_tokens {
             if measured_quota.is_empty() {
-                if let Some(icon_img) = load_nsimage(ICON_VIBEBAR) {
+                if let Some(icon_img) = load_nsimage(ICON_TOKENBAR) {
                     icon_img.drawInRect_fromRect_operation_fraction(
                         NSRect::new(
                             NSPoint::new(cursor_x, icon_y),
@@ -726,8 +726,8 @@ mod tests {
             .chunks_exact(4)
             .all(|px| px[0] == 0 && px[1] == 0 && px[2] == 0));
 
-        // Optional visual dump when VIBEBAR_DUMP_TRAY_PREVIEW is set to a directory path.
-        if let Ok(out_dir) = std::env::var("VIBEBAR_DUMP_TRAY_PREVIEW") {
+        // Optional visual dump when TOKENBAR_DUMP_TRAY_PREVIEW is set to a directory path.
+        if let Ok(out_dir) = std::env::var("TOKENBAR_DUMP_TRAY_PREVIEW") {
             let dir = std::path::Path::new(&out_dir);
             let _ = std::fs::create_dir_all(dir);
             let cases: Vec<(&str, TrayRenderPlan)> = vec![

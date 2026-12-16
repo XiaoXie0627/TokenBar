@@ -3514,6 +3514,13 @@ html[data-theme="dark"] .tray-preview-strip {
   display: block;
 }
 
+.tray-panel-label {
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 .tray-preview-stack {
   display: flex;
   flex-direction: column;

@@ -2896,7 +2896,7 @@ mod tests {
     #[test]
     fn antigravity_proto3_omitted_gen_idx_zero_resolves_to_gen_metadata_zero() {
         let tmp_dir = std::env::temp_dir().join(format!(
-            "vibebar-agy-gen0-{}",
+            "tokenbar-agy-gen0-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&tmp_dir);
@@ -3006,7 +3006,7 @@ mod tests {
     #[test]
     fn gemini_cli_enforces_four_part_sum_invariant_for_tool_and_total_only_turns() {
         let tmp_dir = std::env::temp_dir().join(format!(
-            "vibebar-gemini-sum-{}",
+            "tokenbar-gemini-sum-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&tmp_dir);

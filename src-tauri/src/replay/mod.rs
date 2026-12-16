@@ -364,7 +364,7 @@ fn save_video(dir: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
     for i in 1..=999 {
-        let path = dir.join(format!("VibeBar-Replay-{stamp}-{i}.{ext}"));
+        let path = dir.join(format!("TokenBar-Replay-{stamp}-{i}.{ext}"));
         let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             result => result?,
@@ -479,7 +479,7 @@ mod tests {
 
     #[test]
     fn calendar_year_uses_deduplicated_requests_and_excludes_unpriced_cost() {
-        let home = std::env::temp_dir().join(format!("vibebar-replay-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("tokenbar-replay-{}", std::process::id()));
         let codex = home.join(".codex/sessions");
         let archive = home.join(".codex/archived_sessions");
         let claude = home.join(".claude/projects/test");
@@ -580,7 +580,7 @@ mod tests {
     fn retained_summary_survives_missing_raw_but_live_transcript_wins() {
         use crate::token_index::{DailyModelTotals, IndexedEntry, IndexedPayload, TokenIndex};
         let home =
-            std::env::temp_dir().join(format!("vibebar-archived-replay-{}", std::process::id()));
+            std::env::temp_dir().join(format!("tokenbar-archived-replay-{}", std::process::id()));
         let dir = home.join(".claude/projects/renamed");
         fs::create_dir_all(&dir).unwrap();
         let mut index = TokenIndex::default();
@@ -731,7 +731,7 @@ mod tests {
 
     #[test]
     fn reveal_targets_only_the_matching_completed_video() {
-        let dir = std::env::temp_dir().join(format!("VibeBar 下载 {}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("TokenBar 下载 {}", std::process::id()));
         let video = ReplayVideo::default();
         assert!(video.saved_path("current").is_err());
         let mut bytes = [0u8; 64];
@@ -757,7 +757,7 @@ mod tests {
 
     #[test]
     fn video_save_rejects_invalid_bytes_and_never_replaces_an_existing_file() {
-        let dir = std::env::temp_dir().join(format!("vibebar-film-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tokenbar-film-{}", std::process::id()));
         assert!(save_video(&dir, b"not a movie").is_err());
         let mut video = [0u8; 64];
         video[4..8].copy_from_slice(b"ftyp");

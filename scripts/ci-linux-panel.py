@@ -30,7 +30,7 @@ class Panel(dbus.service.Object):
         assert key == "RegisteredStatusNotifierItems"
         if sys.argv[1] == "reject":
             print("items-checked", flush=True)
-        # Keep a foreign item registered even when VibeBar's request fails.
+        # Keep a foreign item registered even when TokenBar's request fails.
         items = [bus.get_unique_name() + "/StatusNotifierItem"]
         if self.item:
             items.append(self.item + "/StatusNotifierItem")
@@ -48,7 +48,7 @@ class Panel(dbus.service.Object):
     def PropertiesChanged(self, iface, values, invalidated):
         pass
 
-    @dbus.service.method("org.vibebar.Test", in_signature="b", out_signature="")
+    @dbus.service.method("org.tokenbar.Test", in_signature="b", out_signature="")
     def SetHost(self, available):
         self.host = bool(available)
         # Exercise the two independent notification paths.

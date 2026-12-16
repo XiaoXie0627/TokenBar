@@ -1,7 +1,7 @@
 (() => {
   let pref = "system";
   try {
-    const raw = window.localStorage && window.localStorage.getItem("vibebar.appTheme");
+    const raw = window.localStorage && window.localStorage.getItem("tokenbar.appTheme");
     if (raw === "system" || raw === "light" || raw === "dark") {
       pref = raw;
     }

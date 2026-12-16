@@ -4406,6 +4406,46 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
+name = "tokenbar"
+version = "0.2.0"
+dependencies = [
+ "auto-launch",
+ "chrono",
+ "crc32c",
+ "dirs 6.0.0",
+ "futures-lite",
+ "infer",
+ "ksni",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "portable-pty",
+ "regex",
+ "reqwest",
+ "rusqlite",
+ "rustls",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "snap",
+ "sys-locale",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
+ "tempfile",
+ "tokio",
+ "url",
+ "v8_valueserializer",
+ "vt100",
+ "zbus",
+ "zstd",
+]
+
+[[package]]
 name = "tokio"
 version = "1.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4734,44 +4774,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "vibebar"
-version = "0.1.17"
-dependencies = [
- "auto-launch",
- "chrono",
- "crc32c",
- "dirs 6.0.0",
- "futures-lite",
- "infer",
- "libc",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "objc2-quartz-core",
- "portable-pty",
- "regex",
- "reqwest",
- "rusqlite",
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "snap",
- "sys-locale",
- "tauri",
- "tauri-build",
- "tauri-plugin-single-instance",
- "tauri-plugin-updater",
- "tempfile",
- "tokio",
- "url",
- "v8_valueserializer",
- "vt100",
- "zbus",
- "zstd",
-]
 
 [[package]]
 name = "vswhom"

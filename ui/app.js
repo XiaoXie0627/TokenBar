@@ -37,7 +37,7 @@
 
   // Monochrome template icons matching macOS native menu bar (`tray_render.rs`)
   const TRAY_PREVIEW_ICONS = {
-    vibebar: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true"><path d="M5.6 17.8a8.5 8.5 0 1 1 12.8 0" stroke="currentColor" stroke-width="3.2" stroke-linecap="butt"/><circle cx="12" cy="12" r="2.7" fill="currentColor"/></svg>`,
+    tokenbar: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true"><path d="M5.6 17.8a8.5 8.5 0 1 1 12.8 0" stroke="currentColor" stroke-width="3.2" stroke-linecap="butt"/><circle cx="12" cy="12" r="2.7" fill="currentColor"/></svg>`,
     antigravity: `<svg viewBox="-1 -1 26 26" width="15" height="15" aria-hidden="true"><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" fill="currentColor"/></svg>`,
     codex: `<svg viewBox="1.6 1.6 20.8 20.8" width="15" height="15" aria-hidden="true"><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.09.09 0 00.043 0 4.55 4.55 0 013.046.275l.047.022.116.057a4.581 4.581 0 012.188 2.399c.209.51.313 1.041.315 1.595a4.24 4.24 0 01-.134 1.223.123.123 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.123.123 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.107.107 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.441 4.441 0 01-1.945-.466 4.544 4.544 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.81 5.81 0 01-.37-.961 4.582 4.582 0 01-.014-2.298.124.124 0 00.006-.056.085.085 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.896 3.896 0 01-.251-1.192 5.189 5.189 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33.215-.089.43-.164.646-.227a.098.098 0 00.065-.066 4.51 4.51 0 01.829-1.615 4.535 4.535 0 011.837-1.388zm3.482 10.565a.637.637 0 000 1.272h3.636a.637.637 0 100-1.272h-3.636zM8.462 9.23a.637.637 0 00-1.106.631l1.272 2.224-1.266 2.136a.636.636 0 101.095.649l1.454-2.455a.636.636 0 00.005-.64L8.462 9.23z" fill="currentColor" fill-rule="evenodd"/></svg>`,
     claude: `<svg viewBox="-0.8 -0.8 25.6 25.6" width="15" height="15" aria-hidden="true"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="currentColor" fill-rule="nonzero"/></svg>`,
@@ -346,8 +346,8 @@
       poolsBadge: "IndexedDB",
       poolsBadgeZh: "本地数据库",
       logHint: IS_WINDOWS ? "%LOCALAPPDATA%/DoubaoWork/User Data" : "~/Library/Application Support/DoubaoWork",
-      localOnlyDescEn: "Input tokens only. Keep VibeBar running during tasks. Doubao Work can delete local records when a task ends.",
-      localOnlyDescZh: "只统计输入 Token。请在任务进行时保持 VibeBar 运行，豆包工作可能在任务结束后清除本地记录。",
+      localOnlyDescEn: "Input tokens only. Keep TokenBar running during tasks. Doubao Work can delete local records when a task ends.",
+      localOnlyDescZh: "只统计输入 Token。请在任务进行时保持 TokenBar 运行，豆包工作可能在任务结束后清除本地记录。",
       localOnlySubEn: "Input only · Doubao Work",
       localOnlySubZh: "仅输入 · 豆包工作",
       dotId: "cli-dot-doubaowork",
@@ -406,7 +406,7 @@
       sidebarUncheckedSub: "Not checked",
       sidebarNotInstalledSub: "Not installed",
       pageTitle: "Your Usage",
-      githubTitle: "GitHub · NanmiCoder/VibeBar",
+      githubTitle: "GitHub · XiaoXie0627/TokenBar",
       pinTitle: "Pin on top",
       refreshTitle: (cli) => `Refresh ${cli} quota & rescan local logs`,
       refreshLocal: (name) => `Rescan local ${name} logs`,
@@ -479,7 +479,7 @@
       recheckBtn: "Re-check",
       cliNotFoundTitle: (name) => `${name} CLI not found`,
       desktopMissing: (name) => `No local ${name} data found`,
-      desktopGuide: (name) => `Open the ${name} desktop app and start a task, then check again. Leave VibeBar running during the task.`,
+      desktopGuide: (name) => `Open the ${name} desktop app and start a task, then check again. Leave TokenBar running during the task.`,
       srcWorkbuddy: "WorkBuddy",
       srcDoubaowork: "Doubao",
       cliNotFoundAgy:
@@ -641,7 +641,10 @@
       helpRefreshFixedShort: (m) => `Fixed refresh every ${m}m`,
       helpRefreshManualShort: "Zero background wakeups · manual refresh only",
       trayPreviewLabel: "Menu Bar Preview",
-      trayPreviewLabelLinux: "Tray Summary",
+      trayPreviewLabelLinux: "Panel Preview",
+      trayHelpLinux: (n) => n > 3
+        ? `First 3 on the panel · all ${n} in the tray menu`
+        : "Panel text requires AppIndicator support. The tray menu shows all selected quotas.",
       trayUnavailable: "No system tray detected. Closing minimizes the window to the taskbar.",
       launchMinimized: "Start minimized on the taskbar when you sign in",
       settingsTrayDisplay: "Display Mode",
@@ -650,7 +653,7 @@
       trayModeCustom: "Custom",
       trayMetricLabel: "Quota Metric",
       trayMetricSub: "Choose which remaining window appears in the menu bar",
-      trayMetricSubLinux: "Choose the quota shown in the tray menu",
+      trayMetricSubLinux: "Choose the quota shown on the panel and in the tray menu",
       trayMetricWeekly: "Weekly",
       trayMetricSession: "5h",
       trayMetricLowest: "Lowest",
@@ -677,9 +680,9 @@
       toastCloseTitle: "Dismiss",
       trustTitle: "Zero-OAuth Compliance Guarantee",
       trustDesc:
-        "VibeBar uses official CLIs and local usage logs. It never reads credentials or calls AI vendor APIs. Update checks use GitHub Releases.",
+        "TokenBar uses official CLIs and local usage logs. It never reads credentials or calls AI vendor APIs. Update checks use GitHub Releases.",
       launchAtLoginLabel: "Launch at Login",
-      launchAtLoginSub: "Start VibeBar in the background when you sign in",
+      launchAtLoginSub: "Start TokenBar in the background when you sign in",
       launchAtLoginFailed: (e) => `Failed to update launch at login: ${e}`,
       hideDockIconLabel: "Hide Dock Icon (Menu Bar Only)",
       hideDockIconSub:
@@ -872,12 +875,12 @@
       retentionSettingsBadgeOk: "All >30D",
       retentionModalTitle: "Keep >30D CLI Session History",
       retentionModalSub:
-        "Pure read-only guide · VibeBar never edits third-party CLI config files.",
+        "Pure read-only guide · TokenBar never edits third-party CLI config files.",
       retentionModalRecheck: "Re-check",
       retentionModalRechecking: "Checking…",
       retentionModalCalloutLead: "Why is >30D empty?",
       retentionModalCalloutBody:
-        "Sessions already purged by a CLI cannot be recovered. Going forward, VibeBar automatically archives newly scanned usage locally for 200 days. Extending your CLI's own retention also keeps /resume working and prevents gaps when VibeBar isn't running.",
+        "Sessions already purged by a CLI cannot be recovered. Going forward, TokenBar automatically archives newly scanned usage locally for 200 days. Extending your CLI's own retention also keeps /resume working and prevents gaps when TokenBar isn't running.",
       retentionBadgeDefault: (d) => `Default ${d}d`,
       retentionBadgeCustom: (d) => `Capped ${d}d`,
       retentionBadgeExtended: (d) => `Kept ${d}d`,
@@ -949,7 +952,7 @@
       sidebarUncheckedSub: "待查询",
       sidebarNotInstalledSub: "未安装",
       pageTitle: "用量与额度",
-      githubTitle: "打开 GitHub 仓库 (NanmiCoder/VibeBar)",
+      githubTitle: "打开 GitHub 仓库 (XiaoXie0627/TokenBar)",
       pinTitle: "置顶悬浮",
       refreshTitle: (cli) => `刷新 ${cli} 官方额度并重新扫描本地日志`,
       refreshLocal: (name) => `重新扫描 ${name} 本地日志`,
@@ -1022,7 +1025,7 @@
       recheckBtn: "重新检查",
       cliNotFoundTitle: (name) => `未检测到 ${name} CLI`,
       desktopMissing: (name) => `未检测到${name}本地数据`,
-      desktopGuide: (name) => `请保持 VibeBar 运行，在${name}桌面端发起任务后重新检测。`,
+      desktopGuide: (name) => `请保持 TokenBar 运行，在${name}桌面端发起任务后重新检测。`,
       srcWorkbuddy: "WorkBuddy",
       srcDoubaowork: "豆包工作",
       cliNotFoundAgy:
@@ -1183,7 +1186,10 @@
       helpRefreshFixedShort: (m) => `每 ${m} 分钟固定刷新`,
       helpRefreshManualShort: "零后台唤醒，仅手动刷新",
       trayPreviewLabel: "macOS 顶栏预览",
-      trayPreviewLabelLinux: "托盘摘要",
+      trayPreviewLabelLinux: "顶栏预览",
+      trayHelpLinux: (n) => n > 3
+        ? `顶栏显示前 3 款，托盘菜单显示全部 ${n} 款`
+        : "顶栏文字需要 AppIndicator 支持，托盘菜单可查看全部已选额度",
       trayUnavailable: "未检测到系统托盘，关闭窗口时将最小化到任务栏",
       launchMinimized: "登录系统后自动启动并最小化到任务栏",
       settingsTrayDisplay: "显示模式",
@@ -1192,7 +1198,7 @@
       trayModeCustom: "自选 CLI",
       trayMetricLabel: "显示指标",
       trayMetricSub: "决定状态栏优先显示的剩余周期",
-      trayMetricSubLinux: "选择托盘菜单中显示的额度周期",
+      trayMetricSubLinux: "选择顶栏和托盘菜单中显示的额度周期",
       trayMetricWeekly: "周额度",
       trayMetricSession: "5小时",
       trayMetricLowest: "最低优先",
@@ -1216,7 +1222,7 @@
       toastCloseTitle: "关闭提醒",
       trustTitle: "零封号风险 · 合规架构保障",
       trustDesc:
-        "VibeBar 使用官方 CLI 和本地用量日志，不读取凭据，不调用 AI 厂商接口。在线更新仅访问 GitHub Releases。",
+        "TokenBar 使用官方 CLI 和本地用量日志，不读取凭据，不调用 AI 厂商接口。在线更新仅访问 GitHub Releases。",
       launchAtLoginLabel: "开机自启动",
       launchAtLoginSub: "登录系统后自动静默常驻顶部状态栏 / 系统托盘",
       launchAtLoginFailed: (e) => `设置开机自启动失败: ${e}`,
@@ -1408,12 +1414,12 @@
       retentionSettingsBadgeOk: "均已放开",
       retentionModalTitle: "延长 CLI 本地会话保留天数",
       retentionModalSub:
-        "纯只读引导 · VibeBar 绝不修改任何第三方 CLI 配置文件。",
+        "纯只读引导 · TokenBar 绝不修改任何第三方 CLI 配置文件。",
       retentionModalRecheck: "重新检测",
       retentionModalRechecking: "检测中…",
       retentionModalCalloutLead: "为什么 30 天前没有数据？",
       retentionModalCalloutBody:
-        "已被 CLI 自动清理的旧会话无法找回。从现在起，VibeBar 会自动在本地压实归档并保留 200 天记录；如果你也希望 CLI 本身保留更久（方便 /resume 找回旧对话，且长时间未开 VibeBar 时不漏采），可按需修改下方配置。",
+        "已被 CLI 自动清理的旧会话无法找回。从现在起，TokenBar 会自动在本地压实归档并保留 200 天记录；如果你也希望 CLI 本身保留更久（方便 /resume 找回旧对话，且长时间未开 TokenBar 时不漏采），可按需修改下方配置。",
       retentionBadgeDefault: (d) => `默认 ${d} 天`,
       retentionBadgeCustom: (d) => `限 ${d} 天`,
       retentionBadgeExtended: (d) => `已设 ${d} 天`,
@@ -1438,9 +1444,9 @@
     },
   };
 
-  const APP_THEME_STORAGE_KEY = "vibebar.appTheme";
-  const SHARE_THEME_OVERRIDE_KEY = "vibebar.shareThemeOverride";
-  const RETENTION_DISMISS_STORAGE_KEY = "vibebar.retentionBannerDismissed.v1";
+  const APP_THEME_STORAGE_KEY = "tokenbar.appTheme";
+  const SHARE_THEME_OVERRIDE_KEY = "tokenbar.shareThemeOverride";
+  const RETENTION_DISMISS_STORAGE_KEY = "tokenbar.retentionBannerDismissed.v1";
   const RETENTION_TTL_MS = 30_000;
   const HEATMAP_STALE_MS = 180_000;
 
@@ -1526,7 +1532,7 @@
     return loadShareThemeOverride() || getAppCardTheme(resolved);
   }
 
-  const REQ_SPEED_MODE_KEY = "vibebar_req_speed_mode";
+  const REQ_SPEED_MODE_KEY = "tokenbar_req_speed_mode";
 
   function loadSavedReqSpeedMode() {
     try {
@@ -6054,19 +6060,35 @@
         ? "120万"
         : "1.2M";
 
+    if (IS_LINUX) {
+      const items = [];
+      for (const pid of previewProvs.slice(0, 3)) {
+        const { value } = selectTrayPreviewQuota(pid, view, trayMetric);
+        if (!pinnedTrayProvs.length && value === "—") continue;
+        const name = { claude: "Claude", kimi: "Kimi" }[pid] || getProviderMeta(pid).name;
+        items.push(`<span data-preview-provider="${pid}">${escapeHtml(name)} ${escapeHtml(value)}</span>`);
+      }
+      if (showTokens) {
+        items.push(`<span data-preview-tokens="true">${hasLiveTokens ? escapeHtml(tokenText) : "…"}</span>`);
+      }
+      strip.innerHTML = `<span class="tray-preview-icon">${TRAY_PREVIEW_ICONS.tokenbar}</span>`
+        + `<span class="tray-panel-label">${items.join(" · ")}</span>`;
+      return;
+    }
+
     const parts = [];
     if (previewProvs.length === 0 && !showTokens) {
       parts.push(
-        `<span class="tray-preview-item"><span class="tray-preview-icon">${TRAY_PREVIEW_ICONS.vibebar}</span></span>`
+        `<span class="tray-preview-item"><span class="tray-preview-icon">${TRAY_PREVIEW_ICONS.tokenbar}</span></span>`
       );
     } else if (previewProvs.length === 0 && showTokens) {
       parts.push(
-        `<span class="tray-preview-item"><span class="tray-preview-icon">${TRAY_PREVIEW_ICONS.vibebar}</span><span class="tray-preview-stack"><span class="tray-preview-k">Tokens</span><span class="tray-preview-v${hasLiveTokens ? "" : " is-placeholder"}">${escapeHtml(tokenText)}</span></span></span>`
+        `<span class="tray-preview-item"><span class="tray-preview-icon">${TRAY_PREVIEW_ICONS.tokenbar}</span><span class="tray-preview-stack"><span class="tray-preview-k">Tokens</span><span class="tray-preview-v${hasLiveTokens ? "" : " is-placeholder"}">${escapeHtml(tokenText)}</span></span></span>`
       );
     } else {
       previewProvs.forEach((pid) => {
         const q = selectTrayPreviewQuota(pid, view, trayMetric);
-        const iconSvg = TRAY_PREVIEW_ICONS[pid] || TRAY_PREVIEW_ICONS.vibebar;
+        const iconSvg = TRAY_PREVIEW_ICONS[pid] || TRAY_PREVIEW_ICONS.tokenbar;
         parts.push(
           `<span class="tray-preview-item" data-preview-provider="${escapeHtml(pid)}"><span class="tray-preview-icon">${iconSvg}</span><span class="tray-preview-stack"><span class="tray-preview-k">${escapeHtml(q.label)}</span><span class="tray-preview-v${q.placeholder ? " is-placeholder" : ""}">${escapeHtml(q.value)}</span></span></span>`
         );
@@ -6230,9 +6252,11 @@
         helpTray.textContent = showTokens
           ? dict.trayHelpOffWithTokens
           : IS_LINUX ? dict.trayHelpOffOnlyLinux : dict.trayHelpOffOnly;
+      } else if (IS_LINUX && trayMode === "custom") {
+        helpTray.textContent = dict.trayHelpLinux(pinnedTrayProvs.length);
       } else if (trayMode === "custom") {
         helpTray.textContent =
-          !IS_LINUX && pinnedTrayProvs.length > 4
+          pinnedTrayProvs.length > 4
             ? dict.trayHelpWide(pinnedTrayProvs.length)
             : dict.trayHelpCustom(pinnedTrayProvs.length);
       } else {
@@ -7334,7 +7358,7 @@
     const s = view?.settings || {};
     const u = state.updateStatus;
 
-    const curVer = u?.current_version || "0.1.17";
+    const curVer = u?.current_version || "0.2.0";
     const versionBadge = $("badge-update-version");
     const hasAvailableVersion = !!u?.available_version;
     const hasUpdate =
@@ -7658,7 +7682,7 @@
 
   function drawShareCanvasFrame(nowMs = performance.now()) {
     const canvas = $("share-canvas");
-    if (!canvas || !window.VibeBarShareCard) return;
+    if (!canvas || !window.TokenBarShareCard) return;
 
     const initialScan = isShareInitialScan();
     let scanPhase = null;
@@ -7683,7 +7707,7 @@
       ? state.heatmapReport
       : null;
 
-    window.VibeBarShareCard.drawCard(canvas, {
+    window.TokenBarShareCard.drawCard(canvas, {
       report: usableReport,
       scope: state.shareScope,
       range: state.shareRange,
@@ -7772,8 +7796,8 @@
   }
 
   function applySmartShareRange(report) {
-    if (state.shareRangeLocked || !window.VibeBarShareCard || !report) return;
-    state.shareRange = window.VibeBarShareCard.suggestDefaultRange(
+    if (state.shareRangeLocked || !window.TokenBarShareCard || !report) return;
+    state.shareRange = window.TokenBarShareCard.suggestDefaultRange(
       report,
       state.shareScope
     );
@@ -7858,7 +7882,7 @@
   async function handleCopyShareImage() {
     const copyBtn = $("btn-share-copy");
     const copyLbl = $("btn-share-copy-label");
-    if (!copyBtn || !window.VibeBarShareCard || isShareInitialScan() || state.shareExportBusy) {
+    if (!copyBtn || !window.TokenBarShareCard || isShareInitialScan() || state.shareExportBusy) {
       return;
     }
 
@@ -7868,7 +7892,7 @@
     if (state.view) syncChromeStatus(state.view);
 
     try {
-      const dataUrl = window.VibeBarShareCard.exportPngDataUrl({
+      const dataUrl = window.TokenBarShareCard.exportPngDataUrl({
         report: state.heatmapReport,
         scope: state.shareScope,
         range: state.shareRange,
@@ -7904,7 +7928,7 @@
 
   async function handleSaveSharePng() {
     const saveBtn = $("btn-share-save");
-    if (!saveBtn || !window.VibeBarShareCard || isShareInitialScan() || state.shareExportBusy) {
+    if (!saveBtn || !window.TokenBarShareCard || isShareInitialScan() || state.shareExportBusy) {
       return;
     }
 
@@ -7914,14 +7938,14 @@
     if (state.view) syncChromeStatus(state.view);
 
     try {
-      const dataUrl = window.VibeBarShareCard.exportPngDataUrl({
+      const dataUrl = window.TokenBarShareCard.exportPngDataUrl({
         report: state.heatmapReport,
         scope: state.shareScope,
         range: state.shareRange,
         theme: state.shareTheme,
         lang: state.lang,
       });
-      const filename = `vibebar-${state.shareScope}-${state.shareRange}.png`;
+      const filename = `tokenbar-${state.shareScope}-${state.shareRange}.png`;
       const savedPath = await invoke("save_share_png", {
         pngBase64: dataUrl,
         filename,
@@ -10572,8 +10596,8 @@
       skipChartRerender: true,
       skipShareRerender: true,
     });
-    if (window.VibeBarShareCard) {
-      window.VibeBarShareCard.preloadIcons(() => {
+    if (window.TokenBarShareCard) {
+      window.TokenBarShareCard.preloadIcons(() => {
         if (state.activeView === "share") {
           renderShareView(false);
         }

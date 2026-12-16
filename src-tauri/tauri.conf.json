@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VibeBar",
-  "version": "0.1.17",
-  "identifier": "io.github.vibebar.desktop",
+  "productName": "TokenBar",
+  "version": "0.2.0",
+  "identifier": "io.github.xiaoxie0627.tokenbar",
   "build": {
     "frontendDist": "../ui"
   },
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "VibeBar",
+        "title": "TokenBar",
         "width": 984,
         "height": 584,
         "minWidth": 720,
@@ -44,9 +44,10 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY5QzVGRjlCNzI1ODQzODQKUldTRVExaHltLy9GYVg4K3pxSGF1QndveXdOZ0syWVZKUVZDdFlsL0doZEg0RWM5UE84K053R1IK",
+      "pubkey": "",
+      "requireSignedVersion": true,
       "endpoints": [
-        "https://github.com/NanmiCoder/VibeBar/releases/latest/download/latest.json"
+        "https://github.com/XiaoXie0627/TokenBar/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"

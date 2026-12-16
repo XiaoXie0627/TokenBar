@@ -44,7 +44,7 @@ pub fn find_dsh_binary(custom: Option<&str>) -> Result<PathBuf, String> {
 // Its writeFileAtomic contract replaces the *directory entry* by rename.
 // Link only the file into a private disposable home: lock, temporary file and
 // replacement all stay there, even if the account service rejects the issuer.
-// VibeBar never opens or copies the document. Never fall back to the real home.
+// TokenBar never opens or copies the document. Never fall back to the real home.
 fn link_account_file(home: &Path, dir: &Path) -> io::Result<()> {
     let source = std::path::absolute(home.join(ACCOUNT_FILE))?;
     let target = dir.join(ACCOUNT_FILE);
@@ -69,11 +69,11 @@ fn link_account_file(home: &Path, dir: &Path) -> io::Result<()> {
 // one-shot getBalance consumer. The CLI defaults to the disposable DSH_HOME.
 fn write_profile(dir: &Path, home: &Path, legacy: bool) -> io::Result<()> {
     link_account_file(home, dir)?;
-    let profile = dir.join("profiles/vibebar");
+    let profile = dir.join("profiles/tokenbar");
     fs::create_dir_all(&profile)?;
     fs::write(
         profile.join("package.json"),
-        r#"{"name":"vibebar","private":true,"dsh":{"profile":{"bundles":[]}}}"#,
+        r#"{"name":"tokenbar","private":true,"dsh":{"profile":{"bundles":[]}}}"#,
     )?;
     let plugin = profile.join("balance.mjs");
     fs::write(&plugin, include_str!("dsh_balance.mjs"))?;
@@ -98,7 +98,7 @@ fn parse_balance(out: &str) -> Result<Option<AccountBalance>, String> {
     let failed = "DeepSeek Harness balance unavailable. Retry or update dsh.";
     let line = out
         .lines()
-        .find_map(|l| l.strip_prefix("VIBEBAR_DSH="))
+        .find_map(|l| l.strip_prefix("TOKENBAR_DSH="))
         .ok_or(failed)?;
     let value: serde_json::Value = serde_json::from_str(line).map_err(|_| failed)?;
     match value["status"].as_str() {
@@ -152,7 +152,7 @@ fn fetch_from_home(
         builder.permissions(fs::Permissions::from_mode(0o700));
     }
     let temp = builder
-        .prefix("vibebar-dsh-")
+        .prefix("tokenbar-dsh-")
         .tempdir()
         .map_err(|e| e.to_string())?;
     let proxy = crate::cli_proxy::resolve_cli_proxy_plan();
@@ -161,7 +161,7 @@ fn fetch_from_home(
         node_cli::run("dsh", &binary, args, limit, &proxy, |cmd| {
             cmd.current_dir(temp.path())
                 .env("DSH_HOME", temp.path())
-                .env("VIBEBAR_DSH_VERSION", version);
+                .env("TOKENBAR_DSH_VERSION", version);
         })
     };
     let (code, stdout, _) = run(&["--version"], "", timeout.min(Duration::from_secs(5)))?;
@@ -172,7 +172,7 @@ fn fetch_from_home(
     write_profile(temp.path(), original, version.starts_with("0.1."))
         .map_err(|_| "Cannot isolate the DeepSeek Harness account for balance lookup.")?;
     let (code, out, _) = run(
-        &["--profile", "vibebar"],
+        &["--profile", "tokenbar"],
         version,
         timeout.saturating_sub(start.elapsed()),
     )?;
@@ -258,7 +258,7 @@ struct Sample {
 impl Sample {
     fn totals(&self) -> Option<TokenTotals> {
         // DSH token-meter uses disjoint prompt buckets. Reasoning is already
-        // included in outputTokens. VibeBar reports it in its own bucket.
+        // included in outputTokens. TokenBar reports it in its own bucket.
         let input_tokens = self
             .input_tokens
             .checked_add(self.cache_write_tokens.unwrap_or(0))?;
@@ -587,8 +587,8 @@ mod tests {
         let isolated = probe.path().join(ACCOUNT_FILE);
         assert!(isolated.is_file());
         let config =
-            fs::read_to_string(probe.path().join("profiles/vibebar/cordis.patch.yml")).unwrap();
-        assert!(!config.contains("dshHome") && !config.contains("VIBEBAR_DSH_HOME"));
+            fs::read_to_string(probe.path().join("profiles/tokenbar/cordis.patch.yml")).unwrap();
+        assert!(!config.contains("dshHome") && !config.contains("TOKENBAR_DSH_HOME"));
 
         // Model the official CLI's atomic replacement on issuer mismatch.
         let next = probe.path().join("next");
@@ -709,16 +709,16 @@ mod tests {
     fn balance_keeps_wallets_separate_and_rejects_incomplete_responses() {
         let parsed = parse_balance(concat!(
             "other output\n",
-            r#"VIBEBAR_DSH={"status":"ready","recharge":[{"currency":"CNY","balance":"0E-16"},{"currency":"USD","balance":"1.23"}],"bonus":[{"currency":"CNY","balance":"5.0000000000000000"}]}"#
+            r#"TOKENBAR_DSH={"status":"ready","recharge":[{"currency":"CNY","balance":"0E-16"},{"currency":"USD","balance":"1.23"}],"bonus":[{"currency":"CNY","balance":"5.0000000000000000"}]}"#
         )).unwrap().unwrap();
         assert_eq!(parsed.recharge[0].balance, "0E-16");
         assert_eq!(parsed.recharge[1].currency, "USD");
         assert_eq!(parsed.bonus[0].balance, "5.0000000000000000");
         assert_eq!(
-            parse_balance(r#"VIBEBAR_DSH={"status":"signed-out"}"#).unwrap(),
+            parse_balance(r#"TOKENBAR_DSH={"status":"signed-out"}"#).unwrap(),
             None
         );
-        let empty = parse_balance(r#"VIBEBAR_DSH={"status":"ready","recharge":[],"bonus":[]}"#)
+        let empty = parse_balance(r#"TOKENBAR_DSH={"status":"ready","recharge":[],"bonus":[]}"#)
             .unwrap()
             .unwrap();
         assert!(empty.recharge.is_empty() && empty.bonus.is_empty());
@@ -727,7 +727,7 @@ mod tests {
             r#"{"status":"ready","recharge":[{"currency":"CNY","balance":"NaN"}],"bonus":[]}"#,
             r#"{"status":"ready","recharge":[{"currency":"CNY","balance":"1"}]}"#,
         ] {
-            assert!(parse_balance(&format!("VIBEBAR_DSH={invalid}")).is_err());
+            assert!(parse_balance(&format!("TOKENBAR_DSH={invalid}")).is_err());
         }
     }
 

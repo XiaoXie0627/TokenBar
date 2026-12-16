@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency static integrity checks for VibeBar's frontend & Tauri contract:
+ * Zero-dependency static integrity checks for TokenBar's frontend & Tauri contract:
  *   1. Version parity across src-tauri/Cargo.toml and src-tauri/tauri.conf.json
  *   2. Syntax check (`node --check`) for all ui/*.js files
  *   3. Local asset existence for relative src/href links in ui/*.html
@@ -54,6 +54,15 @@ function checkVersionParity() {
       "Version parity",
       `tauri.conf.json (${confVer}) !== Cargo.toml (${cargoVer})`,
     );
+    return;
+  }
+  const repo = "https://github.com/XiaoXie0627/TokenBar";
+  const linux = JSON.parse(fs.readFileSync(path.join(TAURI_DIR, "tauri.linux.conf.json"), "utf8"));
+  if (conf.productName !== "TokenBar" || conf.identifier !== "io.github.xiaoxie0627.tokenbar"
+      || !/^name = "tokenbar"$/m.test(cargoText) || linux.bundle.homepage !== repo
+      || conf.plugins.updater.endpoints.join() !== repo + "/releases/latest/download/latest.json"
+      || !fs.existsSync(path.join(ROOT, "release-notes", `v${confVer}.md`))) {
+    fail("TokenBar application identity, update endpoint or release notes");
     return;
   }
   pass(`Version parity (v${confVer})`);
@@ -341,7 +350,7 @@ function checkTauriCommandParity() {
   }
 }
 
-console.log("Running VibeBar static UI & contract checks...");
+console.log("Running TokenBar static UI & contract checks...");
 checkVersionParity();
 checkJsSyntax();
 checkHtmlAssets();

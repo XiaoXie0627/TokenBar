@@ -1,15 +1,13 @@
+> [TokenBar](https://github.com/XiaoXie0627/TokenBar) 从 VibeBar fork 后独立开发和维护。原仓库：<https://github.com/NanmiCoder/VibeBar> · 原作者：[程序员阿江（Relakkes）](https://github.com/NanmiCoder)
+
+<h1 align="center">TokenBar</h1>
+
 <p align="center">
-  <img src="./assets/readme/hero-banner.jpg" width="100%" alt="VibeBar — 瑞士纸白与黑曜石 Bento 风格桌面监控栏，统一管理六大官方 AI 编程 CLI 额度、增量离线 Token 统计与热力图">
+  <strong>以 Ubuntu 为主的 AI 编程 CLI 桌面与托盘监控器 —— 支持 11 款官方 CLI 与 2 款桌面助手（6 款实时额度、1 款按量余额、6 款仅本地统计）、文件级增量 Token 与缓存命中分析、单次请求测速、热力图分享卡片及验签在线更新。</strong>
 </p>
 
-<h1 align="center">VibeBar</h1>
-
 <p align="center">
-  <strong>零 OAuth、零封号风险的跨平台 AI 编程 CLI 桌面与托盘监控器 —— 支持 11 款官方 CLI 与 2 款桌面助手（6 款实时额度、1 款按量余额、6 款仅本地统计）、文件级增量 Token 与缓存命中分析、单次请求测速、热力图分享卡片及验签在线更新。</strong>
-</p>
-
-<p align="center">
-  <a href="./README.md">English</a> · <strong>简体中文</strong> · <a href="https://github.com/NanmiCoder/VibeBar/releases/latest">下载最新发行版</a>
+  <a href="./README.md">English</a> · <strong>简体中文</strong> · <a href="https://github.com/XiaoXie0627/TokenBar/releases/latest">下载最新发行版</a>
 </p>
 
 <div align="center">
@@ -86,27 +84,26 @@
 </p>
 
 <p align="center">
-  <img src="./assets/readme/preview.zh-CN.png" width="100%" alt="VibeBar 浅色 Bento 桌面端界面：左侧官方品牌 CLI 侧栏、180° 分段朱红额度表盘、带每日缓存命中率的柱状图悬浮卡、官方模型额度池与模型消耗排行">
+  <img src="./assets/readme/tokenbar-ubuntu.zh-CN.png" width="100%" alt="TokenBar 顶栏预览，来自模拟数据">
 </p>
 
 ---
 
 ## 核心特性
 
-- **原生 Rust + Tauri v2**：零 `node_modules`、零前端打包器、约 11 MB 轻量体积，macOS 版经 Developer ID 签名与 Apple 公证（支持 Windows x64 / ARM64 与 Linux x64）；支持独立 Dock/任务栏桌面应用与后台托盘常驻（可选仅托盘模式）、浅色/深色/跟随系统主题，配合持久化本地缓存实现秒开即显。
+- **Ubuntu 24.04 amd64** 支持从应用菜单启动、托盘常驻、浅色和深色主题。前端无需打包器。
 - **11 款官方 CLI 与 2 款桌面助手统一侧栏（支持自定义隐藏）**：支持 **Google Antigravity (`agy` · `gemini`)**、**OpenAI Codex (`codex`)**、**Anthropic Claude Code (`claude`)**、**xAI Grok (`grok`)**、**Kimi Code (`kimi`)** 与 **MiniMax (`mmx`)** 实时额度 + 离线 Token、**DeepSeek Harness (`dsh`)** 账户余额与本地会话用量，同时支持 **CodeBuddy (`codebuddy`)**、**Qoder / Qoder CN (`qodercli`)**、**TRAE CLI (`traecli`)** 与 **Command Code (`command-code`)** 纯离线本地 Token 与请求测速。**WorkBuddy** 和 **豆包工作** 可独立查看桌面端本地用量。全新安装默认展示 Antigravity、Codex、Claude Code 及本机已检测到的来源，其余可通过 **+ 添加更多来源** 或 **设置 → 显示数据来源**（含「隐藏未检测到的来源」）随时增删。
 - **统一文件级增量 Token 索引与 >30 天留存引导（不伤机器性能）**：采用 zstd 压缩的文件级增量索引（`token-index-v1.json.zst`），基于 `(mtime, size)` 精确跳过未变动的历史会话文件，并支持超过 25 天的历史数据按日压实归档（即便 Claude Code / Gemini CLI 30 天自动清理旧日志也不会丢失已统计历史），**最多 4 线程温和并发**、**Single-Flight 合并**、**150 秒新鲜度 TTL**、**空闲 0 写盘**。概览（今日/7D/30D/180D）、模型详情排行（支持直接切换 今日/7D/30D/180D）、分享热力图（30D/90D/180D）与顶栏今日统计共用同一套索引，内置纯只读的 **>30 天 CLI 会话留存检测与引导**（Claude Code / Gemini CLI / CodeBuddy / Qoder）。
 - **单次请求测速与 TTFT 基准（「请求」页）**：纯离线解析每次请求的 tok/s、TTFT、总耗时与缓存命中率，拆清 **端到端 / 流式吐字** 双测速口径，支持 `近15m` / `近20次` 实时速、时段柱状图下钻、异常筛选与 15 秒静默增量刷新。
 - **macOS 顶部状态栏显示（额度 + 今日 Token）**：支持 **关闭 / 额度 / Token / 额度+Token** 四档切换，可实时展示所有 CLI 今日 Token 总消耗（与「全部 → 今日」完全一致）。
 - **分享卡片工作室（30 天 / 90 天 / 180 天热力图）**：纯离线本地绘制 `1920×1200` 高清 PNG，默认 **瑞士纸白** 主题（可切换 **暗夜曜石** 并记住偏好），含 Top 5 模型消耗排行、最高 26 周 P90 活跃热力图、缓存命中仪表、清晰醒目的 GitHub Logo 与仓库地址底栏、扫描中实时进度与流畅动效，支持一键复制（`⌘⇧C` / `Ctrl+Shift+C`）或保存至下载目录。
-- **验签在线自动更新 + 系统代理自适应**：内置基于 GitHub Releases 的 Ed25519 验签一键更新，自动识别 macOS（`scutil`）与 Windows 系统代理，支持自定义 HTTP/HTTPS/SOCKS5 代理及不可达自动直连回退。
+- **更新** 仅检查 TokenBar Releases。未配置独立公钥的版本会提示手动下载。
 - **低余额悬浮预警、过期缓存提示与双语细节**：支持每周/5H 双窗口多档阈值（`20%` / `10%` / `5%`）不抢焦点桌面浮窗提醒；刷新失败时清晰标注过期缓存额度与上次同步时间；自动跟随系统语言（中文原生 **亿/万** · 英文 `B/M/K`），并支持点击邮箱一键隐私遮罩。
 
 ---
 
-### 年度报告 · VibeBar Replay
+### 年度报告 · TokenBar Replay
 
-![VibeBar Replay 年度模型榜，使用示例数据](./assets/readme/replay.png)
 
 在侧栏选择 **年度报告**，选择年份和来源，点击 **同意并生成年度报告**。可以预览、拖动进度条、隐藏金额，或将带配乐的横屏 36 秒、竖屏 19 秒视频保存到下载目录。导出时请保持窗口可见。保存成功后，点击底部的 **在 Finder 中显示**（macOS）或 **在文件资源管理器中显示**（Windows）即可选中视频，Linux 可点击 **打开所在文件夹**。优先使用系统 WebView 的 MP4 编码器，部分系统会导出 WebM，缺少编码器时仍可预览。
 
@@ -117,7 +114,7 @@
 
 ## 当前各平台查询方式
 
-VibeBar **绝不向任何 AI 厂商发起 HTTP 请求**，也**不读取系统钥匙串、API Key 或 OAuth 凭证文件**。实时额度严格通过**本机原版官方 CLI**获取，Token 消耗与缓存命中率则完全通过**纯离线只读扫描本地日志**完成：
+TokenBar **绝不向任何 AI 厂商发起 HTTP 请求**，也**不读取系统钥匙串、API Key 或 OAuth 凭证文件**。实时额度严格通过**本机原版官方 CLI**获取，Token 消耗与缓存命中率则完全通过**纯离线只读扫描本地日志**完成：
 
 | 平台 | 官方 CLI | 实时额度查询方式（零 OAuth） | 本地 Token 统计来源（纯离线只读） |
 |---|---|---|---|
@@ -137,7 +134,7 @@ VibeBar **绝不向任何 AI 厂商发起 HTTP 请求**，也**不读取系统�
 
 > **缓存命中率口径说明**：全部解析器已统一将未命中输入（含缓存写入）归一化为 `input_tokens`，将缓存读取归一化为 `cached_input_tokens`，按标准公式计算每日与分模型缓存命中率：`cached_input_tokens / (input_tokens + cached_input_tokens) × 100%`。
 
-> **API Key / Team 团队模式说明**：若 `codex`、`claude` 或 `grok` 使用 API Key（或 Bedrock / Vertex / Foundry / Team 空间）无个人额度窗口，VibeBar 会优雅显示对应模式，同时保持完整的**本地离线 Token 与缓存命中率统计**正常运行。
+> **API Key / Team 团队模式说明**：若 `codex`、`claude` 或 `grok` 使用 API Key（或 Bedrock / Vertex / Foundry / Team 空间）无个人额度窗口，TokenBar 会优雅显示对应模式，同时保持完整的**本地离线 Token 与缓存命中率统计**正常运行。
 
 ---
 
@@ -158,48 +155,45 @@ VibeBar **绝不向任何 AI 厂商发起 HTTP 请求**，也**不读取系统�
 10. **Command Code (`command-code`)** — `npm i -g command-code@latest && cmd login`（Windows 为 `cmdc login`）*（离线本地 Token 统计）*
 11. **DeepSeek Harness (`dsh`)** — 安装桌面版，或执行 `npm i -g @deepseek-ai/dsh` 后运行 `dsh web`。在 Harness 中登录 DeepSeek 账号即可查看平台余额。仅配置 API Key 时仍可离线统计用量。余额属于已登录的平台账号，可能涵盖其他应用的消费。
 12. **[腾讯 WorkBuddy](https://www.codebuddy.cn/docs/enterprise/215235198401355776)** — 在桌面端发起一次本地任务。只安装 `codebuddy` 不会产生 WorkBuddy 日志。会话当前使用的上下文和窗口上限不计入累计用量。
-13. **[豆包工作](https://www.doubao.com/work)** — 保持 VibeBar 运行，再到豆包工作桌面端发起任务。macOS 检测 `~/Library/Application Support/DoubaoWork/<profile>`，Windows 检测 `%LOCALAPPDATA%\DoubaoWork\User Data\<profile>`。独立的 `doubao` 命令行会话不在此范围内。
+13. **[豆包工作](https://www.doubao.com/work)** — 保持 TokenBar 运行，再到豆包工作桌面端发起任务。macOS 检测 `~/Library/Application Support/DoubaoWork/<profile>`，Windows 检测 `%LOCALAPPDATA%\DoubaoWork\User Data\<profile>`。独立的 `doubao` 命令行会话不在此范围内。
 
-两个桌面来源均可从侧栏或设置中开启。它们不查询 5 小时或每周订阅额度，也不估算请求耗时。豆包工作有数据目录时，VibeBar 每 3 秒检查变化，从 `context_window_usage` 读取输入量，分项为系统提示、消息、技能和工具，排除窗口容量。客户端未披露的输出和缓存量显示为 0。任务结束后记录可能被清除，启动前或两次扫描之间已清除的记录无法恢复。VibeBar 在自己的数据目录中保留 `doubaowork-usage.sqlite`，仅含散列标识、时间、模型和输入量。格式参考 [token-watcher 的桌面采集器](https://github.com/luwill/token-watcher/tree/main/src/collectors)。
+两个桌面来源均可从侧栏或设置中开启。它们不查询 5 小时或每周订阅额度，也不估算请求耗时。豆包工作有数据目录时，TokenBar 每 3 秒检查变化，从 `context_window_usage` 读取输入量，分项为系统提示、消息、技能和工具，排除窗口容量。客户端未披露的输出和缓存量显示为 0。任务结束后记录可能被清除，启动前或两次扫描之间已清除的记录无法恢复。TokenBar 在自己的数据目录中保留 `doubaowork-usage.sqlite`，仅含散列标识、时间、模型和输入量。格式参考 [token-watcher 的桌面采集器](https://github.com/luwill/token-watcher/tree/main/src/collectors)。
 
-Harness 的缓存明细不完整时，VibeBar 保留模型报告的 Token 总数。未分类的部分只计入总量，因此各项明细之和可能小于总数。
+Harness 的缓存明细不完整时，TokenBar 保留模型报告的 Token 总数。未分类的部分只计入总量，因此各项明细之和可能小于总数。
 
 <details>
 <summary>查看 DeepSeek Harness 余额和用量（模拟数据）</summary>
 
-![DeepSeek Harness](./assets/readme/dsh.zh-CN.png)
 
 </details>
 
 <details>
 <summary>查看 WorkBuddy 和豆包工作的界面示例（模拟数据）</summary>
 
-![WorkBuddy](./assets/readme/workbuddy.zh-CN.png)
 
-![豆包工作](./assets/readme/doubaowork.zh-CN.png)
 
 </details>
 
-> **自定义路径提示**：VibeBar 自动检索 `PATH`、Windows Microsoft Store / Codex Desktop 安装目录及 `nvm`、`fnm`、Volta、Bun、Homebrew、`~/.kimi-code/bin` 与 npm 全局目录；自定义路径可在 **设置 → CLI 路径与隐私** 中手动指定。
+> **自定义路径提示**：TokenBar 自动检索 `PATH`、Windows Microsoft Store / Codex Desktop 安装目录及 `nvm`、`fnm`、Volta、Bun、Homebrew、`~/.kimi-code/bin` 与 npm 全局目录；自定义路径可在 **设置 → CLI 路径与隐私** 中手动指定。
 
 ---
 
 ## 为什么零 OAuth 更安全？
 
 <p align="center">
-  <img src="./assets/readme/comparison.zh-CN.svg" width="100%" alt="第三方 OAuth 直连查额度工具与 VibeBar 官方 CLI 方案的风控对比图">
+  <img src="./assets/readme/comparison.zh-CN.svg" width="100%" alt="第三方 OAuth 直连查额度工具与 TokenBar 官方 CLI 方案的风控对比图">
 </p>
 
 许多第三方额度监控工具会读取系统钥匙串或本地目录中的个人 OAuth 凭证，并在代码中硬编码官方 `client_id` / `client_secret` 直接高频轮询厂商私有接口——存在极高的封号与违反服务条款风险。
 
-**VibeBar 采用完全可审计的合规方案**：打开 [`src-tauri/src/`](./src-tauri/src/) 即可核查，整个项目**没有任何系统钥匙串或 OAuth 凭证读取代码**，也**绝不向任何 AI 厂商接口发包**；唯一可选的网络模块（`updater.rs` / `tauri-plugin-updater`）仅用于检查与下载经 Ed25519 签名的 GitHub Releases 软件更新。
+**TokenBar 采用完全可审计的合规方案**：打开 [`src-tauri/src/`](./src-tauri/src/) 即可核查，整个项目**没有任何系统钥匙串或 OAuth 凭证读取代码**，也**绝不向任何 AI 厂商接口发包**；唯一可选的网络模块（`updater.rs` / `tauri-plugin-updater`）仅用于检查与下载经 Ed25519 签名的 GitHub Releases 软件更新。
 
 ---
 
 ## 技术原理架构
 
 <p align="center">
-  <img src="./assets/readme/architecture.zh-CN.svg" width="100%" alt="VibeBar 三段式技术原理架构图：Tauri v2 桌面核心与统一增量索引、6 大官方 CLI 适配器、零 OAuth 信任边界与原版官方 CLI">
+  <img src="./assets/readme/architecture.zh-CN.svg" width="100%" alt="TokenBar 三段式技术原理架构图：Tauri v2 桌面核心与统一增量索引、6 大官方 CLI 适配器、零 OAuth 信任边界与原版官方 CLI">
 </p>
 
 1. **Tauri v2 桌面核心（`lib.rs`、`refresh_policy.rs`、`alerts.rs`、`storage.rs`、`updater.rs`）**
@@ -215,53 +209,32 @@ Harness 的缓存明细不完整时，VibeBar 保留模型报告的 Token 总数
 
 ## 快速开始
 
-### 直接下载发行版（推荐）
+### Ubuntu 24.04 安装与使用
 
-每次推送版本标签（`v*`）时，GitHub Actions 自动构建以下安装包。
-- **macOS（Developer ID 签名 + Apple 公证）**：Apple Silicon（`aarch64`）`.dmg` 与 Intel（`x86_64`）`.dmg`
-- **Windows**：Intel/AMD（`x64`）`.msi` / `-setup.exe` 与 ARM64（`aarch64`）`-setup.exe`
-- **Linux 桌面版（x86_64，Beta）** 提供 `.deb` 和 `.AppImage`，按安装格式分别检查签名更新。
+[TokenBar Releases](https://github.com/XiaoXie0627/TokenBar/releases) 的默认产物为 amd64 的 deb 包。下载后在所在目录执行以下命令。
 
-前往 [GitHub Releases](https://github.com/NanmiCoder/VibeBar/releases/latest) 下载。从 **v0.1.7** 起，后续新版本可直接在 **设置 → 在线更新** 中走系统代理/自定义代理/直连一键验签升级。
+```bash
+sudo apt install ./TokenBar_0.2.0_amd64.deb
+```
 
-### Linux 安装与使用
+从应用菜单打开 TokenBar 或运行 `tokenbar`。系统登记的 Debian 包名为 `token-bar`。首次启动默认显示 Codex、Claude 与今日 Token。进入 **设置 → 系统托盘**，选择周额度、5 小时额度或最低剩余额度。顶栏最多显示前三款 CLI，完整列表保留在菜单里。破折号表示尚无额度数据。
 
-任选一种格式安装。下方以 `0.1.17` 为例，请在下载目录中使用实际下载的文件名。
-
-- **Ubuntu / Debian** 推荐运行 `sudo apt install ./VibeBar_0.1.17_amd64.deb`，然后从应用菜单打开 VibeBar。升级 deb 包时系统可能要求管理员授权。
-- **AppImage** 将文件放到固定的可写目录，执行 `chmod +x VibeBar_0.1.17_amd64.AppImage` 后双击运行。若系统提示缺少 `libfuse.so.2`，请安装发行版提供的 FUSE 2 兼容库。
-- **更新** deb 版通过系统授权窗口安装已验签的更新。取消授权会立即停止安装。系统缺少 `pkexec` 或直接运行解包后的 `AppRun` 时，设置中仍会提示有新版本，请前往发布页手动下载。
 - **系统托盘** 在支持 StatusNotifierItem 的桌面上，点击图标可唤起主窗口，菜单可查看额度、今日 Token 和刷新操作。部分 GNOME 桌面需要启用 [AppIndicator 扩展](https://extensions.gnome.org/extension/615/appindicator-support/)。没有托盘时，关闭窗口会最小化到任务栏，再次启动也可唤起原窗口。要结束进程，请在设置中选择退出。
 - **桌面环境** 从应用菜单启动时若找不到 CLI，可在设置中指定可执行文件路径。更新代理支持桌面会话的代理环境变量及手动配置。复制分享图需要 `wl-clipboard`（Wayland）或 `xclip`（X11），也可以直接保存 PNG。年度报告视频导出取决于 WebKitGTK 和系统编码器。
 
-### 从源码构建
+### 本地构建与发布
 
-**环境要求**：需安装 [Rust](https://rustup.rs) 稳定版。查看用量需安装对应的 CLI 或桌面助手。Linux x64 发布使用 Ubuntu 22.04 构建，依赖见 [发布工作流](./.github/workflows/release.yml)。
-
-```bash
-git clone https://github.com/NanmiCoder/VibeBar.git
-cd VibeBar/src-tauri
-
-# 运行全部单元测试
-cargo test
-
-# 启动桌面托盘程序
-cargo run
-```
+安装稳定版 Rust，以及 Node.js 22 或 Tauri CLI 2。在项目根目录运行以下命令。
 
 ```bash
-# macOS：一键构建并安装本地 VibeBar.app（无需安装 tauri-cli）
-./scripts/build-macos-app.sh
-cp -R ./dist/VibeBar.app /Applications/VibeBar.app
-open /Applications/VibeBar.app
-
-# 构建跨平台安装包（.dmg / .msi / .exe / .AppImage / .deb）
-cargo install tauri-cli --version "^2"
-cargo tauri build
-
-# Linux x64（在 src-tauri 目录执行）
-cargo tauri build --target x86_64-unknown-linux-gnu --bundles deb,appimage
+sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf desktop-file-utils
+./scripts/build-ubuntu-deb.sh
+sudo apt install ./dist/TokenBar_0.2.0_amd64.deb
 ```
+
+构建脚本优先使用本地 Tauri CLI，找不到时通过 npx 获取固定版本。可设置 `TOKENBAR_SMOKE=1` 启用隔离的 X11 测试。Wayland 测试使用 Weston。测试依赖见 [CI](.github/workflows/ci.yml)。macOS、Windows、AppImage 可在对应环境中使用 Tauri 单独构建。
+
+[发布工作流](.github/workflows/release.yml) 在手动运行时只生成构建产物。推送匹配版本号的标签（如 `v0.2.0`）后，个人仓库才会发布 deb 和 SHA256 校验和。需要应用内升级时，将 TokenBar 自有的 Tauri 公钥配置为 GitHub Actions 变量 `TOKENBAR_UPDATER_PUBKEY`，私钥和密码分别配置为机密 `TOKENBAR_SIGNING_PRIVATE_KEY` 与 `TOKENBAR_SIGNING_PRIVATE_KEY_PASSWORD`。密钥需成对配置。已安装的无公钥版本需先手动安装带公钥的版本。
 
 ---
 
@@ -275,10 +248,12 @@ cargo tauri build --target x86_64-unknown-linux-gnu --bundles deb,appimage
 | **低负载增量日志索引** | 文件级 `(mtime, size)` 增量索引 + 最多 4 线程并发 + `150s` TTL，不重复解析历史文件、空闲 0 写盘、托盘空闲检查 0ms |
 | **零凭证接触 / 零 AI 接口请求** | 绝不读取钥匙串、Secret Service、API Key 或 OAuth 文件；绝不直接请求任何 AI 厂商接口 |
 | **验签在线更新** | 可选开启，仅连接 GitHub Releases，所有更新包经内置 Ed25519 公钥严格验签，支持系统代理 / 自定义代理 / 直连 |
-| **本地配置目录** | `~/.config/vibebar/` 仅保存 `settings.json`、额度/热力图缓存与 `token-index-v1.json.zst`（不含任何凭证） |
+| **本地配置目录** | `~/.config/tokenbar/` 仅保存 `settings.json`、额度/热力图缓存与 `token-index-v1.json.zst`（不含任何凭证） |
 
 ---
 
 ## 开源协议
 
 [MIT](./LICENSE)
+
+TokenBar 基于 [VibeBar v0.1.17](https://github.com/NanmiCoder/VibeBar/tree/v0.1.17) 独立维护，保留原作者的版权声明。

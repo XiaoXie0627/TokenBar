@@ -11,7 +11,7 @@
 //!   including nested subagent transcripts (`<sessionId>/subagents/agent-*.jsonl`).
 //! - When using BYOK/custom models or `QODER_EXPOSE_TOKEN_USAGE=1` / `QODERCN_EXPOSE_TOKEN_USAGE=1`,
 //!   authoritative token counts (`input_tokens`, `output_tokens`, `cache_read_input_tokens`,
-//!   `cache_creation_input_tokens`) are recorded verbatim under VibeBar's 4-part sum invariant.
+//!   `cache_creation_input_tokens`) are recorded verbatim under TokenBar's 4-part sum invariant.
 //! - When Qoder's managed models scrub usage fields to zero (or omit `usage` on older builds),
 //!   this scanner falls back to content-based token estimation (~4 UTF-8 bytes/token, zero
 //!   fabricated cache hits) while consulting Qoder Desktop's read-only `sessionMigration.sqlite`
@@ -1329,7 +1329,7 @@ mod tests {
     fn temp_test_dir(tag: &str) -> PathBuf {
         let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = env::temp_dir().join(format!(
-            "vibebar-qoder-test-{tag}-{}-{seq}",
+            "tokenbar-qoder-test-{tag}-{}-{seq}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);

@@ -2,9 +2,9 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_NAME="VibeBar"
+APP_NAME="TokenBar"
 APP_BUNDLE="${ROOT_DIR}/dist/${APP_NAME}.app"
-BIN_PATH="${ROOT_DIR}/src-tauri/target/release/vibebar"
+BIN_PATH="${ROOT_DIR}/src-tauri/target/release/tokenbar"
 APP_VERSION="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "${ROOT_DIR}/src-tauri/tauri.conf.json")"
 
 # Always run cargo build --release so Rust/UI edits are never skipped with a stale binary.
@@ -13,8 +13,8 @@ APP_VERSION="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 
-cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/vibebar"
-chmod +x "${APP_BUNDLE}/Contents/MacOS/vibebar"
+cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/tokenbar"
+chmod +x "${APP_BUNDLE}/Contents/MacOS/tokenbar"
 cp "${ROOT_DIR}/src-tauri/icons/icon.icns" "${APP_BUNDLE}/Contents/Resources/icon.icns"
 
 cat > "${APP_BUNDLE}/Contents/Info.plist" <<PLIST
@@ -25,17 +25,17 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<PLIST
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>VibeBar</string>
+  <string>TokenBar</string>
   <key>CFBundleExecutable</key>
-  <string>vibebar</string>
+  <string>tokenbar</string>
   <key>CFBundleIconFile</key>
   <string>icon.icns</string>
   <key>CFBundleIdentifier</key>
-  <string>io.github.vibebar.desktop</string>
+  <string>io.github.xiaoxie0627.tokenbar</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>VibeBar</string>
+  <string>TokenBar</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

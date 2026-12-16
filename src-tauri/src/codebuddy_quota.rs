@@ -875,7 +875,7 @@ pub(crate) fn usage_totals(
         }
     };
 
-    // Align with CodeBuddy `/cost` & VibeBar invariant:
+    // Align with CodeBuddy `/cost` & TokenBar invariant:
     // `input_tokens + cached_input_tokens + output_tokens + reasoning_tokens == total_tokens`
     // where `input_tokens = net_uncached_input + cache_creation` and `cached_input_tokens = cache_read`.
     // Only test inclusivity on the specific usage object `raw_input` was read from so an Anthropic
@@ -1195,7 +1195,7 @@ mod tests {
 
     fn temp_test_dir(tag: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!(
-            "vibebar-codebuddy-test-{tag}-{}",
+            "tokenbar-codebuddy-test-{tag}-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);

@@ -1,15 +1,13 @@
+> [TokenBar](https://github.com/XiaoXie0627/TokenBar) is an independently developed and maintained fork of VibeBar. Original repository: <https://github.com/NanmiCoder/VibeBar> · Original author: [程序员阿江 (Relakkes)](https://github.com/NanmiCoder)
+
+<h1 align="center">TokenBar</h1>
+
 <p align="center">
-  <img src="./assets/readme/hero-banner.jpg" width="100%" alt="VibeBar — Swiss Alabaster & Obsidian desktop telemetry bar unifying six official AI coding CLIs with a 180-degree vermilion quota gauge and activity heatmap">
+  <strong>Zero-OAuth desktop &amp; tray monitor for 11 AI coding CLIs and 2 desktop assistants — live subscription quotas, API balances, file-level incremental offline token &amp; cache-hit analytics, per-request tok/s &amp; TTFT benchmarks, Share Studio heatmaps, and optional signed updates.</strong>
 </p>
 
-<h1 align="center">VibeBar</h1>
-
 <p align="center">
-  <strong>Zero-OAuth desktop &amp; tray monitor for 11 AI coding CLIs and 2 desktop assistants — live subscription quotas, API balances, file-level incremental offline token &amp; cache-hit analytics, per-request tok/s &amp; TTFT benchmarks, Share Studio heatmaps, and signed online auto-updates.</strong>
-</p>
-
-<p align="center">
-  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> · <a href="https://github.com/NanmiCoder/VibeBar/releases/latest">Download Latest Release</a>
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> · <a href="https://github.com/XiaoXie0627/TokenBar/releases/latest">Download Latest Release</a>
 </p>
 
 <div align="center">
@@ -77,7 +75,7 @@
 
 <p align="center">
   <a href="#highlights">Highlights</a> ·
-  <a href="#how-vibebar-queries-each-provider">How It Queries</a> ·
+  <a href="#how-tokenbar-queries-each-provider">How It Queries</a> ·
   <a href="#set-up-a-cli-or-desktop-app">Setup</a> ·
   <a href="#why-zero-oauth">Why Zero-OAuth</a> ·
   <a href="#technical-architecture">Architecture</a> ·
@@ -86,27 +84,26 @@
 </p>
 
 <p align="center">
-  <img src="./assets/readme/preview.png" width="100%" alt="VibeBar — Swiss Alabaster Bento desktop dashboard with left CLI provider sidebar, 180-degree segmented vermilion quota arc, gliding hover card showing daily prompt cache hit rate, official quota pools, and top models leaderboard">
+  <img src="./assets/readme/tokenbar-ubuntu.png" width="100%" alt="TokenBar panel preview with sample data">
 </p>
 
 ---
 
 ## Highlights
 
-- **Native Rust + Tauri v2**: Zero `node_modules`, zero frontend bundler, ~11 MB signed &amp; Apple-notarized macOS bundle (plus Windows x64/ARM64 and Linux x64 installers), standalone Dock/Taskbar window with background tray (plus optional tray-only mode), Light/Dark/System themes, and instant startup via persistent local caches.
+- **Ubuntu 24.04 amd64** supports launching from the desktop menu, tray-only mode and light or dark themes. The frontend needs no bundler.
 - **11 Official CLIs and 2 Desktop Assistants**: Track live subscription quotas &amp; offline tokens for **Antigravity (`agy` · `gemini`)**, **Codex (`codex`)**, **Claude Code (`claude`)**, **Grok (`grok`)**, **Kimi Code (`kimi`)**, and **MiniMax (`mmx`)**, account balances and local usage for **DeepSeek Harness (`dsh`)**, plus pure offline local token &amp; request speed tracking for **CodeBuddy (`codebuddy`)**, **Qoder / Qoder CN (`qodercli`)**, **TRAE CLI (`traecli`)**, and **Command Code (`command-code`)**. **WorkBuddy** and **Doubao Work** each have their own local usage view. Fresh installs show Antigravity, Codex, Claude Code, and any locally detected source. Toggle the rest anytime via **+ Add more sources** or **Settings → Visible Sources** (including **Hide Undetected**).
 - **Unified File-Level Incremental Token Index &amp; >30D Retention Guide**: Read-only zstd-compressed file index (`token-index-v1.json.zst`) keyed by `(mtime, size)` with automatic 25-day daily compaction (preserving historical daily totals even after upstream 30-day CLI log cleanup), a gentle **4-worker ceiling**, **Single-Flight coalescing**, **150s freshness TTL**, and **0 disk writes when idle**. Switching between Overview (Today/7D/30D/180D), Models Detail (Today/7D/30D/180D), and Share Studio (30D/90D/180D) projects from memory in milliseconds, paired with a pure read-only **>30D CLI session retention guide** for Claude Code, Gemini CLI, CodeBuddy, and Qoder.
 - **Offline Request Speed &amp; TTFT Benchmarks**: Dedicated **Requests** view with separated **End-to-End** vs. **Stream Decode** tok/s modes, live `15m` / `Last 20` throughput, TTFT, latency, cache hit rate, hourly drilldown &amp; anomaly filters, and silent 15s auto-refresh.
 - **macOS Menu Bar Quota &amp; Today's Tokens**: 4-mode menu bar readout (**Off / Quota / Tokens / Both**) showing remaining quota and/or today's compact total token usage across all CLIs (`All → Today`), backed by the shared incremental index.
 - **Share Studio (30D / 90D / 180D Usage Cards)**: Generate crisp `1920×1200` offline PNG cards in **Swiss Alabaster (light default)** or **Obsidian Dark** themes with Top 5 Models, P90 contribution heatmap (up to 26 ISO weeks), cache efficiency meter, high-contrast GitHub repo badge, animated live scan feedback, and one-click Copy (`⌘⇧C` / `Ctrl+Shift+C`) or Save to Downloads.
-- **Signed Online Auto-Updates + OS Proxy Support**: Built-in Ed25519-verified updates via GitHub Releases with automatic macOS (`scutil`) &amp; Windows registry proxy detection, custom HTTP/HTTPS/SOCKS5 proxy option, and automatic direct fallback.
+- **Updates** check TokenBar Releases only. Builds without a TokenBar public key offer manual downloads.
 - **Low-Quota Alerts, Stale Cache Visibility &amp; Bilingual UX**: Configurable thresholds (`20%` / `10%` / `5%`) across weekly and 5-hour windows with non-focus-stealing desktop floating toasts, clear stale-cache timestamps when a CLI refresh fails, auto OS locale (**English** `B/M/K` · **简体中文** `亿/万`), and click-to-mask email privacy pill.
 
 ---
 
-### Year in review · VibeBar Replay
+### Year in review · TokenBar Replay
 
-![VibeBar Replay showing the top three models with sample data](./assets/readme/replay.png)
 
 Choose **Year in review** in the sidebar, pick a year and sources, then select **Allow and generate replay**. Preview, scrub, hide the cost, and save a 36-second landscape or 19-second portrait video with music to Downloads. Keep the window visible during export. Once saved, click **Show in Finder** on macOS or **Show in File Explorer** on Windows to select the video. On Linux, click **Open containing folder**. Replay uses the system WebView's MP4 encoder when available, falls back to WebM, and offers preview only on systems without a supported encoder.
 
@@ -115,9 +112,9 @@ Choose **Year in review** in the sidebar, pick a year and sources, then select *
 - Replay abbreviates token counts in the selected language. Enable **Show exact token counts** under **Usage and pricing details** to check the underlying numbers. Rankings and cost calculations always use unrounded counts.
 - The total includes unpriced tokens. **Usage and pricing details** shows counts, coverage, model rates and subtotals. The estimate uses standard text rates from [OpenAI](https://developers.openai.com/api/docs/models/gpt-5.4) and [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) on the displayed price-list date. It excludes subscriptions and does not reconstruct a historical bill or extrapolate to unmatched models, unsupported sources or records without adequate per-request detail.
 
-## How VibeBar Queries Each Provider
+## How TokenBar Queries Each Provider
 
-VibeBar **never** sends HTTP requests to any AI provider and **never** reads your OS Keychain, API keys, or OAuth tokens. Live quota is queried strictly through each **unmodified official local CLI**, paired with **pure offline local log scanning** for token and cache-hit analytics:
+TokenBar **never** sends HTTP requests to any AI provider and **never** reads your OS Keychain, API keys, or OAuth tokens. Live quota is queried strictly through each **unmodified official local CLI**, paired with **pure offline local log scanning** for token and cache-hit analytics:
 
 | Provider | Official CLI | Live Quota Query Method (Zero-OAuth) | Offline Local Token Log Source (Read-Only) |
 |---|---|---|---|
@@ -137,7 +134,7 @@ VibeBar **never** sends HTTP requests to any AI provider and **never** reads you
 
 > **Prompt Cache Hit Rate formula**: All log parsers normalize uncached input (including cache writes) into `input_tokens` and cache reads into `cached_input_tokens`, reporting exact standard prompt cache hit rates: `cached_input_tokens / (input_tokens + cached_input_tokens) × 100%`.
 
-> **API Key / Team Plan users**: If `codex`, `claude`, or `grok` runs in API Key / Bedrock / Vertex / Foundry / Team mode without a personal quota window, VibeBar displays the mode gracefully while keeping full **Offline Token &amp; Cache-Hit Analytics** active.
+> **API Key / Team Plan users**: If `codex`, `claude`, or `grok` runs in API Key / Bedrock / Vertex / Foundry / Team mode without a personal quota window, TokenBar displays the mode gracefully while keeping full **Offline Token &amp; Cache-Hit Analytics** active.
 
 ---
 
@@ -158,46 +155,43 @@ VibeBar **never** sends HTTP requests to any AI provider and **never** reads you
 10. **Command Code (`command-code`)** — `npm i -g command-code@latest && cmd login` (`cmdc login` on Windows) *(offline local token tracking)*
 11. **DeepSeek Harness (`dsh`)** — Install Harness Desktop or run `npm i -g @deepseek-ai/dsh` and `dsh web`. Sign in to your DeepSeek account in Harness to see the platform balance. API-key-only setups still get offline usage. The balance belongs to the signed-in account and does not measure the cost of the sessions shown.
 12. **[Tencent WorkBuddy](https://www.codebuddy.cn/docs/enterprise/215235198401355776)** — Run a local task in the desktop app. Installing `codebuddy` alone creates no WorkBuddy history. The session’s current context and window capacity do not contribute to cumulative usage.
-13. **[Doubao Work](https://www.doubao.com/work)** — Keep VibeBar running while you start a task in the desktop app. VibeBar checks `~/Library/Application Support/DoubaoWork/<profile>` on macOS and `%LOCALAPPDATA%\DoubaoWork\User Data\<profile>` on Windows. This source excludes standalone `doubao` CLI sessions.
+13. **[Doubao Work](https://www.doubao.com/work)** — Keep TokenBar running while you start a task in the desktop app. TokenBar checks `~/Library/Application Support/DoubaoWork/<profile>` on macOS and `%LOCALAPPDATA%\DoubaoWork\User Data\<profile>` on Windows. This source excludes standalone `doubao` CLI sessions.
 
-Enable either desktop source in the sidebar or Settings. Neither reports live 5-hour or weekly quotas or estimated latency. When the Doubao Work data directory exists, VibeBar checks for changes every three seconds. It reads input from `context_window_usage` (system prompt, messages, skills and tools), excludes window capacity, and shows zero for unreported output and cache counts. The desktop app may delete completed tasks. Records already removed before launch or between scans cannot be recovered. VibeBar keeps only hashed identifiers, timestamps, models and input counts in `doubaowork-usage.sqlite` in its own data directory. See the [token-watcher desktop collectors](https://github.com/luwill/token-watcher/tree/main/src/collectors) for the format reference.
+Enable either desktop source in the sidebar or Settings. Neither reports live 5-hour or weekly quotas or estimated latency. When the Doubao Work data directory exists, TokenBar checks for changes every three seconds. It reads input from `context_window_usage` (system prompt, messages, skills and tools), excludes window capacity, and shows zero for unreported output and cache counts. The desktop app may delete completed tasks. Records already removed before launch or between scans cannot be recovered. TokenBar keeps only hashed identifiers, timestamps, models and input counts in `doubaowork-usage.sqlite` in its own data directory. See the [token-watcher desktop collectors](https://github.com/luwill/token-watcher/tree/main/src/collectors) for the format reference.
 
-When Harness omits cache details, VibeBar keeps the model’s reported token total. The visible breakdown can add up to less than the total because unclassified tokens count only toward the total.
+When Harness omits cache details, TokenBar keeps the model’s reported token total. The visible breakdown can add up to less than the total because unclassified tokens count only toward the total.
 
 <details>
 <summary>Preview DeepSeek Harness balances and usage with sample data (Chinese UI)</summary>
 
-![DeepSeek Harness](./assets/readme/dsh.zh-CN.png)
 
 </details>
 
 <details>
 <summary>Preview WorkBuddy and Doubao Work with sample data (Chinese UI)</summary>
 
-![WorkBuddy](./assets/readme/workbuddy.zh-CN.png)
 
-![Doubao Work](./assets/readme/doubaowork.zh-CN.png)
 
 </details>
 
-> **Custom binary paths**: VibeBar auto-searches `PATH`, Windows Microsoft Store / Codex Desktop packages, and common `nvm`, `fnm`, Volta, Bun, Homebrew, `~/.kimi-code/bin`, and npm global locations. For custom paths, open **Settings → CLI Paths &amp; Privacy**.
+> **Custom binary paths**: TokenBar auto-searches `PATH`, Windows Microsoft Store / Codex Desktop packages, and common `nvm`, `fnm`, Volta, Bun, Homebrew, `~/.kimi-code/bin`, and npm global locations. For custom paths, open **Settings → CLI Paths &amp; Privacy**.
 
 ---
 
 ## Why Zero-OAuth?
 
 <p align="center">
-  <img src="./assets/readme/comparison.svg" width="100%" alt="Comparison between risky direct OAuth quota trackers and VibeBar running unmodified official CLIs locally">
+  <img src="./assets/readme/comparison.svg" width="100%" alt="Comparison between risky direct OAuth quota trackers and TokenBar running unmodified official CLIs locally">
 </p>
 
-Third-party quota tools that extract personal OAuth tokens from your OS Keychain and embed official client secrets to poll private AI endpoints directly risk violating provider Terms of Service. **VibeBar is auditable by inspection:** open [`src-tauri/src/`](./src-tauri/src/) — there is **zero Keychain/credential reading** and **zero HTTP requests to any AI vendor**. The only optional network module (`updater.rs` + `tauri-plugin-updater`) exclusively checks and downloads Ed25519-signed VibeBar binaries from GitHub Releases.
+Third-party quota tools that extract personal OAuth tokens from your OS Keychain and embed official client secrets to poll private AI endpoints directly risk violating provider Terms of Service. **TokenBar is auditable by inspection:** open [`src-tauri/src/`](./src-tauri/src/) — there is **zero Keychain/credential reading** and **zero HTTP requests to any AI vendor**. The only optional network module (`updater.rs` + `tauri-plugin-updater`) exclusively checks and downloads Ed25519-signed TokenBar binaries from GitHub Releases.
 
 ---
 
 ## Technical Architecture
 
 <p align="center">
-  <img src="./assets/readme/architecture.svg" width="100%" alt="VibeBar three-stage technical architecture showing Tauri v2 desktop core, unified incremental indexer, 6 official CLI adapters, Zero-OAuth Trust Wall, and unmodified official CLIs">
+  <img src="./assets/readme/architecture.svg" width="100%" alt="TokenBar three-stage technical architecture showing Tauri v2 desktop core, unified incremental indexer, 6 official CLI adapters, Zero-OAuth Trust Wall, and unmodified official CLIs">
 </p>
 
 1. **Tauri v2 Desktop Core (`lib.rs`, `refresh_policy.rs`, `alerts.rs`, `storage.rs`, `updater.rs`)**
@@ -213,53 +207,32 @@ Third-party quota tools that extract personal OAuth tokens from your OS Keychain
 
 ## Quick Start
 
-### Download Prebuilt Releases (Recommended)
+### Ubuntu 24.04 installation
 
-GitHub Actions builds the following installers for each tagged release (`v*`).
-- **macOS (Developer ID Signed &amp; Apple Notarized)**: Apple Silicon (`aarch64`) `.dmg` &amp; Intel (`x86_64`) `.dmg`
-- **Windows**: Intel/AMD (`x64`) `.msi` / `-setup.exe` &amp; ARM64 (`aarch64`) `-setup.exe`
-- **Linux desktops (x86_64, beta)** support `.deb` and `.AppImage` packages with separate signed update targets.
+Download the amd64 deb from [TokenBar Releases](https://github.com/XiaoXie0627/TokenBar/releases). From the download directory run
 
-Download from [GitHub Releases](https://github.com/NanmiCoder/VibeBar/releases/latest). Starting from **v0.1.7**, future versions can be installed directly inside **Settings → Software Updates** with automatic system proxy support.
+```bash
+sudo apt install ./TokenBar_0.2.0_amd64.deb
+```
 
-### Linux installation
+Open TokenBar from the application menu or run `tokenbar`. The Debian package name is `token-bar`. A fresh installation shows Codex, Claude and today's token count. Choose weekly, five-hour or lowest remaining quota in **Settings → System Tray**. The panel shows up to three CLIs. The menu includes every selected CLI. A dash means no data is available yet.
 
-Choose one package from the release. These examples use `0.1.17`. Substitute the filename you downloaded.
-
-- **Ubuntu and Debian** users can run `sudo apt install ./VibeBar_0.1.17_amd64.deb` in the download directory and open VibeBar from the application menu. Installing a deb update may require administrator approval.
-- **AppImage** users can move the file to a permanent writable directory, run `chmod +x VibeBar_0.1.17_amd64.AppImage`, then double-click it. If the system reports a missing `libfuse.so.2`, install the distribution’s FUSE 2 compatibility library.
-- **Updates** use the system authorization dialog for verified deb packages. Cancelling stops installation. If `pkexec` is unavailable for deb updates or you run an extracted `AppRun`, Settings still reports new releases and links to the download page.
-- **System tray** support uses StatusNotifierItem. Click the icon to bring up the window or use its menu for quotas, today's tokens and refresh actions. Some GNOME desktops need the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). Without a tray, closing minimizes VibeBar to the taskbar. Relaunching brings back the existing window. Use Quit App in Settings to exit.
+- **System tray** support uses StatusNotifierItem. Click the icon to bring up the window or use its menu for quotas, today's tokens and refresh actions. Some GNOME desktops need the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). Without a tray, closing minimizes TokenBar to the taskbar. Relaunching brings back the existing window. Use Quit App in Settings to exit.
 - **Desktop integration** uses the session PATH with fallbacks for common CLI installations. Set a custom CLI path in Settings if needed. Updates support session proxy variables and a custom proxy. To copy a share image, install `wl-clipboard` (Wayland) or `xclip` (X11), or save the PNG instead. Replay video export depends on WebKitGTK and available codecs.
 
-### Build from Source
+### Build and release
 
-**Prerequisites:** Stable [Rust](https://rustup.rs) and a supported CLI or desktop app for usage data. Linux x64 releases build on Ubuntu 22.04 with the dependencies listed in the [release workflow](./.github/workflows/release.yml).
-
-```bash
-git clone https://github.com/NanmiCoder/VibeBar.git
-cd VibeBar/src-tauri
-
-# Run all Rust unit tests
-cargo test
-
-# Launch desktop tray app
-cargo run
-```
+Install stable Rust and either Node.js 22 or Tauri CLI 2. From the repository root run
 
 ```bash
-# macOS: build local VibeBar.app bundle (no tauri-cli needed)
-./scripts/build-macos-app.sh
-cp -R ./dist/VibeBar.app /Applications/VibeBar.app
-open /Applications/VibeBar.app
-
-# Cross-platform installers (.dmg / .msi / .exe / .AppImage / .deb)
-cargo install tauri-cli --version "^2"
-cargo tauri build
-
-# Linux x64, from src-tauri
-cargo tauri build --target x86_64-unknown-linux-gnu --bundles deb,appimage
+sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf desktop-file-utils
+./scripts/build-ubuntu-deb.sh
+sudo apt install ./dist/TokenBar_0.2.0_amd64.deb
 ```
+
+The script prefers an installed Tauri CLI and falls back to a pinned CLI through npx. Set `TOKENBAR_SMOKE=1` to test the extracted deb under X11. The Wayland smoke test uses Weston. See [CI](.github/workflows/ci.yml) for test dependencies. macOS, Windows and AppImage builds remain available through Tauri on the respective platforms.
+
+Manual runs of the [release workflow](.github/workflows/release.yml) produce build artifacts only. Pushing a matching tag such as `v0.2.0` publishes the deb and SHA256 checksums to TokenBar Releases. For in-app updates configure a dedicated Tauri public key as the Actions variable `TOKENBAR_UPDATER_PUBKEY` and its corresponding secrets `TOKENBAR_SIGNING_PRIVATE_KEY` and `TOKENBAR_SIGNING_PRIVATE_KEY_PASSWORD`. Configure both keys or neither. Builds without the public key need one manual upgrade to a build containing it.
 
 ---
 
@@ -273,10 +246,12 @@ cargo tauri build --target x86_64-unknown-linux-gnu --bundles deb,appimage
 | **Incremental log scanner** | File-level `(mtime, size)` index · 4 workers max · `150s` TTL | Zero re-parsing of unchanged historical sessions, zero idle disk writes, 0ms idle tray checks |
 | **Credential &amp; AI network access** | None | Never touches Keychain, Secret Service, API keys, or OAuth files; never calls AI provider endpoints |
 | **Signed online updates** | Optional · GitHub Releases only | Ed25519 signature verified against embedded public key; supports OS system proxy, custom proxy, or direct |
-| **Local state** | `~/.config/vibebar/` | Stores only `settings.json`, quota/heatmap caches, and `token-index-v1.json.zst` (no credentials) |
+| **Local state** | `~/.config/tokenbar/` | Stores only `settings.json`, quota/heatmap caches, and `token-index-v1.json.zst` (no credentials) |
 
 ---
 
 ## License
 
 [MIT](./LICENSE)
+
+TokenBar is independently maintained from [VibeBar v0.1.17](https://github.com/NanmiCoder/VibeBar/tree/v0.1.17). The original copyright notice is preserved.

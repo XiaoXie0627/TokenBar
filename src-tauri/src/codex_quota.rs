@@ -1572,7 +1572,7 @@ fn fetch_live_quota_with_binary(
     let codex_display = codex_path.to_string_lossy().into_owned();
     let sandbox_dir = dirs::config_dir()
         .unwrap_or_else(env::temp_dir)
-        .join("vibebar")
+        .join("tokenbar")
         .join("pty-sandbox");
     let _ = fs::create_dir_all(&sandbox_dir);
 
@@ -1609,7 +1609,7 @@ fn fetch_live_quota_with_binary(
     });
 
     const RPC_LINES: &[&str] = &[
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"vibebar","version":"0.2.0"}}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"tokenbar","version":"0.2.0"}}}"#,
         r#"{"jsonrpc":"2.0","method":"initialized"}"#,
         r#"{"jsonrpc":"2.0","id":2,"method":"account/read","params":{"refreshToken":false}}"#,
         r#"{"jsonrpc":"2.0","id":3,"method":"account/rateLimits/read","params":null}"#,
@@ -3166,7 +3166,7 @@ HKEY_CURRENT_USER\Software\Classes\Local Settings\Software\Microsoft\Windows\Cur
     #[test]
     fn discovers_and_ranks_microsoft_store_codex_candidates() {
         let base = env::temp_dir().join(format!(
-            "vibebar-codex-store-discover-test-{}",
+            "tokenbar-codex-store-discover-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -3284,7 +3284,7 @@ HKEY_CURRENT_USER\Software\Classes\Local Settings\Software\Microsoft\Windows\Cur
     #[test]
     fn recovers_stale_store_custom_path_but_rejects_invalid_non_store_path() {
         let base = env::temp_dir().join(format!(
-            "vibebar-codex-stale-store-test-{}",
+            "tokenbar-codex-stale-store-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -3346,7 +3346,7 @@ HKEY_CURRENT_USER\Software\Classes\Local Settings\Software\Microsoft\Windows\Cur
         use std::os::unix::fs::PermissionsExt;
 
         let base = env::temp_dir().join(format!(
-            "vibebar-codex-fetch-retry-test-{}",
+            "tokenbar-codex-fetch-retry-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);

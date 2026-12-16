@@ -230,7 +230,7 @@ pub struct AppSettings {
     /// Keep main window pinned above other windows.
     pub pinned: bool,
     /// Hide Dock icon on macOS (menu bar only) or taskbar entry on Windows/Linux (tray only).
-    /// Defaults to `false` so VibeBar behaves as a standalone desktop app with background tray.
+    /// Defaults to `false` so TokenBar behaves as a standalone desktop app with background tray.
     pub hide_dock_icon: bool,
     /// Hide account email in the UI (privacy mode for screenshots/streaming).
     pub mask_account: bool,
@@ -240,7 +240,7 @@ pub struct AppSettings {
     pub alert_thresholds: Vec<u32>,
     /// Provider IDs hidden from the sidebar, auto-refresh, and tray provider picker.
     pub hidden_providers: Vec<String>,
-    /// Automatically check GitHub Releases for new VibeBar versions in the background.
+    /// Automatically check GitHub Releases for new TokenBar versions in the background.
     pub auto_check_updates: bool,
     /// Proxy strategy for online updates: "system" (default), "custom", or "direct".
     pub update_proxy_mode: String,
@@ -371,7 +371,7 @@ pub fn parse_settings_json(raw: &str) -> Option<AppSettings> {
 pub(crate) fn app_data_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("vibebar")
+        .join("tokenbar")
 }
 
 fn legacy_agy_usage_dir() -> PathBuf {
@@ -964,11 +964,11 @@ mod tests {
     #[test]
     fn corrupt_empty_primary_settings_backs_up_and_falls_back_to_legacy() {
         let root = std::env::temp_dir().join(format!(
-            "vibebar-storage-recovery-{}",
+            "tokenbar-storage-recovery-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
-        let primary_dir = root.join("vibebar");
+        let primary_dir = root.join("tokenbar");
         let legacy_dir = root.join("agy-usage");
         fs::create_dir_all(&primary_dir).expect("create primary dir");
         fs::create_dir_all(&legacy_dir).expect("create legacy dir");
