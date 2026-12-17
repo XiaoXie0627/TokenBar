@@ -23,13 +23,13 @@
 
 ## Testing Guidelines
 
-- Add Rust tests in inline `#[cfg(test)] mod tests` blocks (`#[test]` with descriptive `snake_case` names). CI runs `cargo test --locked` on macOS, Windows, and Linux, plus advisory `cargo llvm-cov` PR coverage.
+- Add Rust tests in inline `#[cfg(test)] mod tests` blocks (`#[test]` with descriptive `snake_case` names). [Push CI](.github/workflows/ci.yml) tests Linux and Windows on `dev` and `main`. Check `CI Gate` on the integrated commit for `rust-test`, `rust-lint`, and `ui-e2e`; coverage is advisory.
 - For UI or IPC changes, run `node scripts/ci-ui-check.mjs` and add mocked-IPC `describe`/`it` cases in `tests/e2e/e2e.spec.mjs`.
 
 ## Commit & Pull Request Guidelines
 
 - Use Conventional Commits: `<type>(<scope>): <summary>` (e.g., `feat(providers): ...`, `fix(codex): ...`, `chore(release): ...`).
-- PRs must pass `rust-test`, `rust-lint`, and `ui-e2e`. Include a clear summary, linked issues, and UI screenshots for visual changes. Keep `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and `release-notes/v<version>.md` synchronized on releases.
+- [PR CI](.github/workflows/pr-ci.yml) checks only the proposed diff against the target branch. Run relevant tests locally before submitting. Include a clear summary, linked issues, and UI screenshots for visual changes. Keep `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and `release-notes/v<version>.md` synchronized on releases.
 
 ## Security & Architecture Invariants
 
