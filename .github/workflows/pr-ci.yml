@@ -1,0 +1,29 @@
+name: PR CI
+
+on:
+  pull_request:
+    branches: [main, dev]
+
+concurrency:
+  group: pr-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  diff:
+    name: PR Diff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # PR 预合并提交的第一父提交是本次检查对应的目标分支快照。
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check changes against the base branch
+        run: |
+          git diff --stat HEAD^1 HEAD
+          git diff --check HEAD^1 HEAD

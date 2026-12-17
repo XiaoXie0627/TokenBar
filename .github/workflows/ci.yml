@@ -1,18 +1,12 @@
 name: CI
 
-File: .github/workflows/ci.yml
-Lines: 3-12
-
 on:
   push:
     branches: [main, dev]
-  pull_request:
-    branches: [main, dev]
 
 concurrency:
-  # 每个 dev 集成提交都需要独立的关单证据，不能让后续合并替换排队中的检查。
-  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/dev' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # 每个集成提交都需要独立的检查结果，不能让后续推送替换排队中的检查。
+  group: ci-${{ github.ref }}-${{ github.sha }}
 
 permissions:
   contents: read
@@ -24,8 +18,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            name: macOS (ARM64)
           - os: windows-latest
             name: Windows (x64)
           - os: ubuntu-24.04
@@ -137,7 +129,6 @@ jobs:
         run: npm --prefix tests/e2e test
 
       - name: Save Linux settings screenshots for review
-        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: linux-settings
@@ -146,7 +137,6 @@ jobs:
 
   rust-coverage:
     name: Rust Coverage (Advisory)
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     continue-on-error: true

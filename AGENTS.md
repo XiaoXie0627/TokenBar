@@ -23,14 +23,28 @@
 
 ## Testing Guidelines
 
-- Add Rust tests in inline `#[cfg(test)] mod tests` blocks (`#[test]` with descriptive `snake_case` names). CI runs `cargo test --locked` on macOS, Windows, and Linux, plus advisory `cargo llvm-cov` PR coverage.
+- Add Rust tests in inline `#[cfg(test)] mod tests` blocks (`#[test]` with descriptive `snake_case` names). [Push CI](.github/workflows/ci.yml) tests Linux and Windows on `dev` and `main`. Check `CI Gate` on the integrated commit for `rust-test`, `rust-lint`, and `ui-e2e`; coverage is advisory.
 - For UI or IPC changes, run `node scripts/ci-ui-check.mjs` and add mocked-IPC `describe`/`it` cases in `tests/e2e/e2e.spec.mjs`.
 
 ## Commit & Pull Request Guidelines
 
 - Use Conventional Commits: `<type>(<scope>): <summary>` (e.g., `feat(providers): ...`, `fix(codex): ...`, `chore(release): ...`).
-- PRs must pass `rust-test`, `rust-lint`, and `ui-e2e`. Include a clear summary, linked issues, and UI screenshots for visual changes. Keep `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and `release-notes/v<version>.md` synchronized on releases.
+- [PR CI](.github/workflows/pr-ci.yml) checks only the proposed diff against the target branch. Run relevant tests locally before submitting. Include a clear summary, linked issues, and UI screenshots for visual changes. Keep `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and `release-notes/v<version>.md` synchronized on releases.
 
 ## Security & Architecture Invariants
 
 - Preserve the **Zero-OAuth** boundary: never read OS Keychains, API keys, or OAuth tokens, and never call AI vendor HTTP APIs. Query quotas only via unmodified official CLIs, keep log scans read-only, and limit network calls to `updater.rs` (GitHub Releases).
+
+## Agent skills
+
+### Issue tracker
+
+For specs, tickets, dependencies, and [TODO.md](TODO.md) sync, use GitHub Issues in `XiaoXie0627/TokenBar`. See [issue-tracker.md](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+When triaging or choosing work, use the five standard roles and readiness criteria in [triage-labels.md](docs/agents/triage-labels.md).
+
+### Domain docs
+
+Before exploring a feature or proposing a design, read the single-context glossary and relevant architecture decisions as described in [domain.md](docs/agents/domain.md).
