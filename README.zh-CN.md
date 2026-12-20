@@ -91,7 +91,7 @@
 
 ## 核心特性
 
-- **Ubuntu 24.04 amd64** 支持从应用菜单启动、托盘常驻、浅色和深色主题。前端无需打包器。
+- **Ubuntu 24.04 amd64** 支持从应用菜单启动、托盘常驻、浅色和深色主题。安装后运行无需 Node.js。
 - **11 款官方 CLI 与 2 款桌面助手统一侧栏（支持自定义隐藏）**：支持 **Google Antigravity (`agy` · `gemini`)**、**OpenAI Codex (`codex`)**、**Anthropic Claude Code (`claude`)**、**xAI Grok (`grok`)**、**Kimi Code (`kimi`)** 与 **MiniMax (`mmx`)** 实时额度 + 离线 Token、**DeepSeek Harness (`dsh`)** 账户余额与本地会话用量，同时支持 **CodeBuddy (`codebuddy`)**、**Qoder / Qoder CN (`qodercli`)**、**TRAE CLI (`traecli`)** 与 **Command Code (`command-code`)** 纯离线本地 Token 与请求测速。**WorkBuddy** 和 **豆包工作** 可独立查看桌面端本地用量。全新安装默认展示 Antigravity、Codex、Claude Code 及本机已检测到的来源，其余可通过 **+ 添加更多来源** 或 **设置 → 显示数据来源**（含「隐藏未检测到的来源」）随时增删。
 - **统一文件级增量 Token 索引与 >30 天留存引导（不伤机器性能）**：采用 zstd 压缩的文件级增量索引（`token-index-v1.json.zst`），基于 `(mtime, size)` 精确跳过未变动的历史会话文件，并支持超过 25 天的历史数据按日压实归档（即便 Claude Code / Gemini CLI 30 天自动清理旧日志也不会丢失已统计历史），**最多 4 线程温和并发**、**Single-Flight 合并**、**150 秒新鲜度 TTL**、**空闲 0 写盘**。概览（今日/7D/30D/180D）、模型详情排行（支持直接切换 今日/7D/30D/180D）、分享热力图（30D/90D/180D）与顶栏今日统计共用同一套索引，内置纯只读的 **>30 天 CLI 会话留存检测与引导**（Claude Code / Gemini CLI / CodeBuddy / Qoder）。
 - **单次请求测速与 TTFT 基准（「请求」页）**：纯离线解析每次请求的 tok/s、TTFT、总耗时与缓存命中率，拆清 **端到端 / 流式吐字** 双测速口径，支持 `近15m` / `近20次` 实时速、时段柱状图下钻、异常筛选与 15 秒静默增量刷新。
@@ -191,6 +191,8 @@ Harness 的缓存明细不完整时，TokenBar 保留模型报告的 Token 总�
 ---
 
 ## 技术原理架构
+
+下图说明当前实现。开发与重构请参阅[目标架构](docs/architecture/README.md)、[开发规划与工单依赖](docs/architecture/plan.md)和[验收检查清单](docs/architecture/checks.md)。
 
 <p align="center">
   <img src="./assets/readme/architecture.zh-CN.svg" width="100%" alt="TokenBar 三段式技术原理架构图：Tauri v2 桌面核心与统一增量索引、6 大官方 CLI 适配器、零 OAuth 信任边界与原版官方 CLI">

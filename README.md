@@ -91,7 +91,7 @@
 
 ## Highlights
 
-- **Ubuntu 24.04 amd64** supports launching from the desktop menu, tray-only mode and light or dark themes. The frontend needs no bundler.
+- **Ubuntu 24.04 amd64** supports launching from the desktop menu, tray-only mode and light or dark themes. The installed app needs no Node.js runtime.
 - **11 Official CLIs and 2 Desktop Assistants**: Track live subscription quotas &amp; offline tokens for **Antigravity (`agy` · `gemini`)**, **Codex (`codex`)**, **Claude Code (`claude`)**, **Grok (`grok`)**, **Kimi Code (`kimi`)**, and **MiniMax (`mmx`)**, account balances and local usage for **DeepSeek Harness (`dsh`)**, plus pure offline local token &amp; request speed tracking for **CodeBuddy (`codebuddy`)**, **Qoder / Qoder CN (`qodercli`)**, **TRAE CLI (`traecli`)**, and **Command Code (`command-code`)**. **WorkBuddy** and **Doubao Work** each have their own local usage view. Fresh installs show Antigravity, Codex, Claude Code, and any locally detected source. Toggle the rest anytime via **+ Add more sources** or **Settings → Visible Sources** (including **Hide Undetected**).
 - **Unified File-Level Incremental Token Index &amp; >30D Retention Guide**: Read-only zstd-compressed file index (`token-index-v1.json.zst`) keyed by `(mtime, size)` with automatic 25-day daily compaction (preserving historical daily totals even after upstream 30-day CLI log cleanup), a gentle **4-worker ceiling**, **Single-Flight coalescing**, **150s freshness TTL**, and **0 disk writes when idle**. Switching between Overview (Today/7D/30D/180D), Models Detail (Today/7D/30D/180D), and Share Studio (30D/90D/180D) projects from memory in milliseconds, paired with a pure read-only **>30D CLI session retention guide** for Claude Code, Gemini CLI, CodeBuddy, and Qoder.
 - **Offline Request Speed &amp; TTFT Benchmarks**: Dedicated **Requests** view with separated **End-to-End** vs. **Stream Decode** tok/s modes, live `15m` / `Last 20` throughput, TTFT, latency, cache hit rate, hourly drilldown &amp; anomaly filters, and silent 15s auto-refresh.
@@ -189,6 +189,8 @@ Third-party quota tools that extract personal OAuth tokens from your OS Keychain
 ---
 
 ## Technical Architecture
+
+The overview below describes the current app. For development, see the [target architecture](docs/architecture/README.md), [migration dependencies](docs/architecture/plan.md) and [acceptance checks](docs/architecture/checks.md) (in Chinese).
 
 <p align="center">
   <img src="./assets/readme/architecture.svg" width="100%" alt="TokenBar three-stage technical architecture showing Tauri v2 desktop core, unified incremental indexer, 6 official CLI adapters, Zero-OAuth Trust Wall, and unmodified official CLIs">

@@ -3,7 +3,7 @@
 ## Project Structure & Module Organization
 
 - `src-tauri/src/`: Rust + Tauri v2 backend — `lib.rs` (tray, lifecycle, IPC handlers), `*_quota.rs` (official CLI adapters, e.g., `codex_quota.rs`, `pty_quota.rs`), `token_index.rs` / `token_usage.rs` / `request_metrics.rs` / `retention_audit.rs` (offline log analytics), `storage.rs`, `alerts.rs`, and `updater.rs`.
-- `ui/`: Bundler-free frontend (`index.html`, `app.js`, `styles.css`, `share-card.js`, `hover.*`, `toast.*`, `icons/*.svg`) served via `frontendDist: "../ui"`.
+- `ui/`: Current static frontend (`index.html`, `hover.html`, `toast.html`) served via `frontendDist: "../ui"`. Until the coordinated cutover, use these paths and the commands below. The [migration plan](docs/architecture/plan.md) describes future tooling, not installed commands.
 - `tests/e2e/`: Isolated Node + Playwright smoke suite (`e2e.spec.mjs`) with mocked Tauri IPC.
 - `scripts/`, `src-tauri/icons/`, `assets/readme/`, `release-notes/`: Static checks (`ci-ui-check.mjs`), macOS bundler (`build-macos-app.sh`), app/README assets, and `v<version>.md` release notes.
 
@@ -19,12 +19,13 @@
 ## Coding Style & Naming Conventions
 
 - **Rust**: Standard `rustfmt` (4-space indent), `snake_case` files/functions, `PascalCase` types, `SCREAMING_SNAKE_CASE` constants; name provider adapters `<provider>_quota.rs`.
-- **Frontend**: Vanilla HTML/CSS/ES JS with 2-space indent, double quotes, semicolons, `camelCase` JS symbols, and `kebab-case` HTML IDs/CSS classes. Keep `I18N.en` and `I18N.zh` keys/types matched in `ui/app.js`; do not add a bundler or root `node_modules`.
+- **Frontend**: Vanilla DOM, 2-space indent, double quotes, semicolons, `camelCase` JS/TS symbols and `kebab-case` HTML IDs/CSS classes. Keep English and Chinese keys and value types matched. [ADR-0006](docs/adr/0006-static-frontend-build.md) permits Vite in `frontend/` for the migration, never root `node_modules`. From the first migration stage, strictly check all legacy JS and new TS; Vite does not type-check.
+- **Feature changes**: Follow the [module ownership rules](docs/architecture/README.md). Move callers, types and behavior tests together. Rust decides quota validity and persisted settings; WebViews own interaction state. Review growing files for unrelated responsibilities, not a line-count quota.
 
 ## Testing Guidelines
 
 - Add Rust tests in inline `#[cfg(test)] mod tests` blocks (`#[test]` with descriptive `snake_case` names). [Push CI](.github/workflows/ci.yml) tests Linux and Windows on `dev` and `main`. Check `CI Gate` on the integrated commit for `rust-test`, `rust-lint`, and `ui-e2e`; coverage is advisory.
-- For UI or IPC changes, run `node scripts/ci-ui-check.mjs` and add mocked-IPC `describe`/`it` cases in `tests/e2e/e2e.spec.mjs`.
+- For UI or IPC changes, run `node scripts/ci-ui-check.mjs` and add mocked-IPC `describe`/`it` cases in `tests/e2e/e2e.spec.mjs`. During migration, use the [acceptance checklist](docs/architecture/checks.md) for wire samples, negative checks, desktop evidence and the release-only tracked-output comparison.
 
 ## Commit & Pull Request Guidelines
 

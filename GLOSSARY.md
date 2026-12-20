@@ -20,6 +20,9 @@ _Avoid_: Refresh interval
 
 **Low-Quota Alert**（低额度提醒）: A notification that the remaining **Quota** for a **Quota Group** and **Usage Window** has reached or fallen below a configured threshold.
 
+**Quota Recovery**（额度恢复）: The first confirmed return above all enabled low-quota thresholds after a **Low-Quota Alert** for the same **Provider**, **Quota Group** and **Usage Window**. It does not establish that a new period has begun.
+_Avoid_: Quota reset, refill to 100%
+
 **Account Balance**（账户余额）: Monetary credit available with a **Provider**, distinct from a percentage allowance that resets periodically.
 
 ### Usage and reporting
