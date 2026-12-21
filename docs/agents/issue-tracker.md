@@ -13,9 +13,9 @@
 
 ## Split and select work
 
-- Split broad requests into independently verifiable child issues. Use `--parent <parent>` at creation or `gh issue edit <parent> -R XiaoXie0627/TokenBar --add-sub-issue <child>` afterwards. A parent relationship alone does not block work.
-- Record prerequisites with `--blocked-by <n>,<n>` at creation or `gh issue edit <child> -R XiaoXie0627/TokenBar --add-blocked-by <blocker>`. If native relationships are unavailable, put `Part of #<parent>` or `Blocked by: #<n>, #<n>` at the top of the child body.
-- List candidates with `gh issue list -R XiaoXie0627/TokenBar --state open --label ready-for-agent`. Check assignees and open dependencies with `gh issue view <n> -R XiaoXie0627/TokenBar --json assignees,blockedBy,body`. Check any fallback references too. Only pick unassigned work with no open blockers unless explicitly assigned to you.
+- Keep one flat list of independently verifiable tasks. Start each development issue title with `T01 `, `T02 `, etc. Use the next number after the highest assigned across open and closed issues. Keep existing numbers stable; use `#N` for GitHub links and commits.
+- Keep requests, context and deferred ideas outside the numbered list until scheduled. Reuse an existing issue when it becomes a task. Describe necessary inputs in the issue; do not create parent, sub-issue or blocking relationships by default.
+- For agent work, consider open, unassigned `ready-for-agent` tasks in numeric T order. Check the issue and current code for required inputs before starting. Skip tasks awaiting decisions or unavailable inputs; the number is a suggested order, not a lock.
 - Implement one ticket per `feat-<name>` branch in a linked worktree based on `dev`. Keep the main worktree on `dev`. Verify the acceptance criteria, run relevant tests, and review the diff before requesting human approval. Commits, pushes, PRs, and merges require explicit approval. Integrate into `dev`; release to `main` only by fast-forward after all tests pass.
 
 ## Sync TODO.md
@@ -23,5 +23,5 @@
 [TODO.md](../../TODO.md) is a manual index, not a second tracker. After creating, renaming, relabelling, closing, or reopening a tracked issue:
 
 1. List open tickets with `gh issue list -R XiaoXie0627/TokenBar --state open --limit 1000 --json number,title,url,labels,state`. Look up any indexed number missing from the result individually; absence alone does not mean closed.
-2. Match by issue number, not title. Add new work once under the appropriate heading. Copy the exact title, URL, type and current triage role. Use `[ ]` for open and `[x]` for closed, including `wontfix`. Do not infer a role from the checkbox.
+2. Match by issue number, not title. List each task once in numeric T order, then unnumbered requests and notes. Copy the exact title and URL. Keep type and triage role matched to GitHub; a shared default may be stated once for the list, with exceptions on the affected rows. Use `[ ]` for open and `[x]` for closed, including `wontfix`. Do not infer a role from the checkbox.
 3. Compare each changed row to GitHub. Resolve conflicts in favor of GitHub; never publish or close issues just because someone edited the checklist.

@@ -192,7 +192,7 @@ Harness 的缓存明细不完整时，TokenBar 保留模型报告的 Token 总�
 
 ## 技术原理架构
 
-下图说明当前实现。开发与重构请参阅[目标架构](docs/architecture/README.md)、[开发规划与工单依赖](docs/architecture/plan.md)和[验收检查清单](docs/architecture/checks.md)。
+下图说明当前实现。开发与重构请参阅[目标架构](docs/architecture/README.md)、[开发任务清单](TODO.md)、[迁移计划](docs/architecture/plan.md)和[验收检查清单](docs/architecture/checks.md)。
 
 <p align="center">
   <img src="./assets/readme/architecture.zh-CN.svg" width="100%" alt="TokenBar 三段式技术原理架构图：Tauri v2 桌面核心与统一增量索引、6 大官方 CLI 适配器、零 OAuth 信任边界与原版官方 CLI">

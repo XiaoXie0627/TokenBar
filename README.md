@@ -190,7 +190,7 @@ Third-party quota tools that extract personal OAuth tokens from your OS Keychain
 
 ## Technical Architecture
 
-The overview below describes the current app. For development, see the [target architecture](docs/architecture/README.md), [migration dependencies](docs/architecture/plan.md) and [acceptance checks](docs/architecture/checks.md) (in Chinese).
+The overview below describes the current app. For development, see the [target architecture](docs/architecture/README.md), [task list](TODO.md), [migration plan](docs/architecture/plan.md) and [acceptance checks](docs/architecture/checks.md) (in Chinese).
 
 <p align="center">
   <img src="./assets/readme/architecture.svg" width="100%" alt="TokenBar three-stage technical architecture showing Tauri v2 desktop core, unified incremental indexer, 6 official CLI adapters, Zero-OAuth Trust Wall, and unmodified official CLIs">

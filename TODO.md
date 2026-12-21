@@ -1,70 +1,54 @@
-# TokenBar 待办
+# TokenBar 开发任务清单
 
-以 [GitHub Issues](https://github.com/XiaoXie0627/TokenBar/issues) 为准。此处是[手动同步的任务索引](docs/agents/issue-tracker.md#sync-todomd)，勾选表示 Issue 已关闭。[分诊状态说明](docs/agents/triage-labels.md)
+按 T 编号从上往下看，点击任务查看验收条件。勾选表示 GitHub Issue 已关闭。
+未标注的任务为 `enhancement` · `ready-for-agent`；其他任务单独标明[类型和分诊状态](docs/agents/triage-labels.md)。
 
-## 专项与产品父单
+## 开发任务
 
-- [ ] [#18 架构现代化专项：按业务迁移 TypeScript，统一 Rust 业务规则与多窗口行为](https://github.com/XiaoXie0627/TokenBar/issues/18) · `enhancement` · `ready-for-human`
-- [ ] [#11 UI 重构](https://github.com/XiaoXie0627/TokenBar/issues/11) · `enhancement` · `needs-info`
-- [ ] [#12 5H 额度到期检查与恢复通知](https://github.com/XiaoXie0627/TokenBar/issues/12) · `enhancement` · `ready-for-human`
-- [ ] [#13 年度报告重构](https://github.com/XiaoXie0627/TokenBar/issues/13) · `enhancement` · `ready-for-human`
+- [ ] [T01 建立启动、刷新与统计性能基线](https://github.com/XiaoXie0627/TokenBar/issues/19) · #19
+- [ ] [T02 让旧 JS 与新增 TS 全部通过严格类型检查](https://github.com/XiaoXie0627/TokenBar/issues/20) · #20
+- [ ] [T03 用 Rust 序列化样本验证前端 IPC 契约](https://github.com/XiaoXie0627/TokenBar/issues/21) · #21
+- [ ] [T04 用 Vite 构建主窗口、Hover 和 Toast](https://github.com/XiaoXie0627/TokenBar/issues/22) · #22
+- [ ] [T05 让静态检查和端到端测试覆盖模块化前端](https://github.com/XiaoXie0627/TokenBar/issues/23) · #23
+- [ ] [T06 统一开发命令并比对静态产物](https://github.com/XiaoXie0627/TokenBar/issues/24) · #24
+- [ ] [T07 切换前端目录、三窗口入口和发布流程](https://github.com/XiaoXie0627/TokenBar/issues/25) · #25 · `enhancement` · `ready-for-human`
+- [ ] [T08 按业务管理 IPC 和窗口状态](https://github.com/XiaoXie0627/TokenBar/issues/26) · #26
+- [ ] [T09 统一提供方能力与登录状态](https://github.com/XiaoXie0627/TokenBar/issues/27) · #27
+- [ ] [T10 隔离退出或换号后的旧额度](https://github.com/XiaoXie0627/TokenBar/issues/28) · #28 · `bug` · `ready-for-agent`
+- [ ] [T11 统一托盘、预览和主窗口的额度显示](https://github.com/XiaoXie0627/TokenBar/issues/29) · #29 · `bug` · `ready-for-agent`
+- [ ] [T12 实机验证托盘、悬浮预览和无托盘入口](https://github.com/XiaoXie0627/TokenBar/issues/30) · #30 · `enhancement` · `ready-for-human`
+- [ ] [T13 分开配置 5H 和每周低额度提醒](https://github.com/XiaoXie0627/TokenBar/issues/31) · #31
+- [ ] [T14 跨重启去重，区分提醒判定与实际投递](https://github.com/XiaoXie0627/TokenBar/issues/32) · #32
+- [ ] [T15 接入系统通知与桌面浮窗回退](https://github.com/XiaoXie0627/TokenBar/issues/33) · #33 · `enhancement` · `ready-for-human`
+- [ ] [T16 5H 额度恢复后只通知一次](https://github.com/XiaoXie0627/TokenBar/issues/34) · #34
+- [ ] [T17 将 5H 到期检查纳入刷新调度](https://github.com/XiaoXie0627/TokenBar/issues/35) · #35 · `enhancement` · `ready-for-human`
+- [ ] [T18 确保生成年度报告不写入数据](https://github.com/XiaoXie0627/TokenBar/issues/36) · #36 · `bug` · `ready-for-agent`
+- [ ] [T19 分开年度报告的数据更新与只读生成](https://github.com/XiaoXie0627/TokenBar/issues/37) · #37
+- [ ] [T20 来源读取失败时阻止报告导出](https://github.com/XiaoXie0627/TokenBar/issues/38) · #38
+- [ ] [T21 完善年度用量、效率与成本分析](https://github.com/XiaoXie0627/TokenBar/issues/39) · #39
+- [ ] [T22 迁移年度报告视频预览与保存](https://github.com/XiaoXie0627/TokenBar/issues/40) · #40
+- [ ] [T23 支持年度报告图片与结构化数据导出](https://github.com/XiaoXie0627/TokenBar/issues/41) · #41
+- [ ] [T24 迁移用量概览和模型明细](https://github.com/XiaoXie0627/TokenBar/issues/42) · #42
+- [ ] [T25 迁移请求详情和留存提示](https://github.com/XiaoXie0627/TokenBar/issues/43) · #43
+- [ ] [T26 迁移分享卡片和热力图](https://github.com/XiaoXie0627/TokenBar/issues/44) · #44
+- [ ] [T27 迁移通用设置、主题和语言切换](https://github.com/XiaoXie0627/TokenBar/issues/45) · #45
+- [ ] [T28 整理主窗口导航、仪表盘和窗口生命周期](https://github.com/XiaoXie0627/TokenBar/issues/46) · #46
+- [ ] [T29 迁移版本提示与更新交互](https://github.com/XiaoXie0627/TokenBar/issues/47) · #47
+- [ ] [T30 明确并改版首个 UI 操作流程](https://github.com/XiaoXie0627/TokenBar/issues/48) · #48 · `enhancement` · `needs-info`
+- [ ] [T31 复测并优化路径探测与状态广播](https://github.com/XiaoXie0627/TokenBar/issues/49) · #49
+- [ ] [T32 复测增量索引和年度报告性能](https://github.com/XiaoXie0627/TokenBar/issues/50) · #50
+- [ ] [T33 联合验收 TypeScript 迁移、桌面行为与交付产物](https://github.com/XiaoXie0627/TokenBar/issues/51) · #51 · `enhancement` · `ready-for-human`
 
-## 工程基础与类型契约
+## 需求说明与未排期事项
 
-- [ ] [#20 [F01] 对全部旧 JS 和新增 TS 启用严格类型检查](https://github.com/XiaoXie0627/TokenBar/issues/20) · `enhancement` · `ready-for-agent`
-- [ ] [#21 [F02] 用 Rust 序列化样本验证前端 IPC 读取](https://github.com/XiaoXie0627/TokenBar/issues/21) · `enhancement` · `ready-for-agent`
-- [ ] [#22 [F03] 试建 Vite 主窗口、Hover 和 Toast 三个入口](https://github.com/XiaoXie0627/TokenBar/issues/22) · `enhancement` · `ready-for-agent`
-- [ ] [#23 [F04] 让静态检查和 Playwright 覆盖模块化前端](https://github.com/XiaoXie0627/TokenBar/issues/23) · `enhancement` · `ready-for-agent`
-- [ ] [#24 [F05] 统一跨平台工程命令并实现无副作用的产物比对](https://github.com/XiaoXie0627/TokenBar/issues/24) · `enhancement` · `ready-for-agent`
-- [ ] [#25 [F06] 切换三窗口源码、静态交付目录和发布入口](https://github.com/XiaoXie0627/TokenBar/issues/25) · `enhancement` · `ready-for-human`
-- [ ] [#26 [F07] 按业务组织 IPC 与各窗口独立的 Zustand 状态](https://github.com/XiaoXie0627/TokenBar/issues/26) · `enhancement` · `ready-for-agent`
+以下记录不重复排入开发队列。新需求确定范围后使用下一个 T 编号，不改动已有编号。
 
-## 提供方与托盘
+- [ ] [架构升级：目标与开发顺序](https://github.com/XiaoXie0627/TokenBar/issues/18) · #18 · `enhancement` · `ready-for-human`
+- [ ] [UI 重构](https://github.com/XiaoXie0627/TokenBar/issues/11) · #11 · `enhancement` · `needs-info`
+- [ ] [5H 额度到期检查与恢复通知](https://github.com/XiaoXie0627/TokenBar/issues/12) · #12 · `enhancement` · `ready-for-human`
+- [ ] [年度报告重构](https://github.com/XiaoXie0627/TokenBar/issues/13) · #13 · `enhancement` · `ready-for-human`
+- [ ] [状态栏修复](https://github.com/XiaoXie0627/TokenBar/issues/14) · #14 · `bug` · `needs-info`
+- [ ] [其他细节修复](https://github.com/XiaoXie0627/TokenBar/issues/15) · #15 · `bug` · `needs-info`
+- [ ] [[Q25] 后续评估 Rust 到 TypeScript 类型自动生成（暂缓）](https://github.com/XiaoXie0627/TokenBar/issues/52) · #52 · `enhancement` · `needs-triage`
 
-- [ ] [#27 [P01] 统一提供方能力、登录引导与读数状态](https://github.com/XiaoXie0627/TokenBar/issues/27) · `enhancement` · `ready-for-agent`
-- [ ] [#28 [P02] 隔离退出或换号后失效的历史额度](https://github.com/XiaoXie0627/TokenBar/issues/28) · `bug` · `ready-for-agent`
-- [ ] [#29 [T01] 让原生托盘、设置预览与 Hover 共用额度展示计划](https://github.com/XiaoXie0627/TokenBar/issues/29) · `bug` · `ready-for-agent`
-- [ ] [#30 [T02] 实机验收托盘菜单、Hover 与无托盘入口](https://github.com/XiaoXie0627/TokenBar/issues/30) · `enhancement` · `ready-for-human`
-
-## 额度提醒与恢复
-
-- [ ] [#31 [N01] 分开配置 5H 与每周低额度提醒](https://github.com/XiaoXie0627/TokenBar/issues/31) · `enhancement` · `ready-for-agent`
-- [ ] [#32 [N02] 持久化低额度档位并区分判定与实际投递](https://github.com/XiaoXie0627/TokenBar/issues/32) · `enhancement` · `ready-for-agent`
-- [ ] [#33 [N03] 为后台提醒增加系统通知与单渠道回退](https://github.com/XiaoXie0627/TokenBar/issues/33) · `enhancement` · `ready-for-human`
-- [ ] [#34 [N04] 在 5H 额度脱离低额度区间后通知一次](https://github.com/XiaoXie0627/TokenBar/issues/34) · `enhancement` · `ready-for-agent`
-- [ ] [#35 [N05] 将 5H 到期检查接入现有刷新调度](https://github.com/XiaoXie0627/TokenBar/issues/35) · `enhancement` · `ready-for-human`
-
-## Replay 年度报告
-
-- [ ] [#36 [R01] 让 Replay 生成完全只读，不隐式推进采集](https://github.com/XiaoXie0627/TokenBar/issues/36) · `bug` · `ready-for-agent`
-- [ ] [#37 [R02] 拆分 Replay 的显式数据更新与只读生成](https://github.com/XiaoXie0627/TokenBar/issues/37) · `enhancement` · `ready-for-agent`
-- [ ] [#38 [R03] 阻止导出读取失败的年度报告](https://github.com/XiaoXie0627/TokenBar/issues/38) · `enhancement` · `ready-for-agent`
-- [ ] [#39 [R04] 补齐可复算的年度用量、效率与成本分析](https://github.com/XiaoXie0627/TokenBar/issues/39) · `enhancement` · `ready-for-agent`
-- [ ] [#40 [R05] 迁移 Replay 视频预览、编码与分块保存](https://github.com/XiaoXie0627/TokenBar/issues/40) · `enhancement` · `ready-for-agent`
-- [ ] [#41 [R06] 增加年度报告图片与结构化数据导出](https://github.com/XiaoXie0627/TokenBar/issues/41) · `enhancement` · `ready-for-agent`
-
-## 用量、设置与界面
-
-- [ ] [#42 [U01] 迁移用量概览与模型明细，复用增量索引](https://github.com/XiaoXie0627/TokenBar/issues/42) · `enhancement` · `ready-for-agent`
-- [ ] [#43 [U02] 迁移请求详情与历史留存提示](https://github.com/XiaoXie0627/TokenBar/issues/43) · `enhancement` · `ready-for-agent`
-- [ ] [#44 [U03] 迁移分享卡片与热力图并统一用量口径](https://github.com/XiaoXie0627/TokenBar/issues/44) · `enhancement` · `ready-for-agent`
-- [ ] [#45 [S01] 迁移通用设置、主题与双语切换](https://github.com/XiaoXie0627/TokenBar/issues/45) · `enhancement` · `ready-for-agent`
-- [ ] [#46 [S02] 收敛主窗口导航、仪表盘和生命周期](https://github.com/XiaoXie0627/TokenBar/issues/46) · `enhancement` · `ready-for-agent`
-- [ ] [#47 [S03] 迁移版本与更新交互，保留独立验签路径](https://github.com/XiaoXie0627/TokenBar/issues/47) · `enhancement` · `ready-for-agent`
-- [ ] [#48 [V01] 明确首个 UI 改版流程并按对照稿验收](https://github.com/XiaoXie0627/TokenBar/issues/48) · `enhancement` · `needs-info`
-
-## 性能与联合验收
-
-- [ ] [#19 [M01] 建立冷启动、刷新、索引与 Replay 的性能基线](https://github.com/XiaoXie0627/TokenBar/issues/19) · `enhancement` · `ready-for-agent`
-- [ ] [#49 [M02] 复测并按证据减少重复路径探测和广播](https://github.com/XiaoXie0627/TokenBar/issues/49) · `enhancement` · `ready-for-agent`
-- [ ] [#50 [M03] 复测增量索引和年度报告的资源开销](https://github.com/XiaoXie0627/TokenBar/issues/50) · `enhancement` · `ready-for-agent`
-- [ ] [#51 [G01] 验收全量 TypeScript 迁移、平台行为与交付产物](https://github.com/XiaoXie0627/TokenBar/issues/51) · `enhancement` · `ready-for-human`
-
-## 独立待办（暂缓）
-
-- [ ] [#52 [Q25] 后续评估 Rust 到 TypeScript 类型自动生成（暂缓）](https://github.com/XiaoXie0627/TokenBar/issues/52) · `enhancement` · `needs-triage`
-
-## 待定位缺陷
-
-- [ ] [#14 状态栏修复](https://github.com/XiaoXie0627/TokenBar/issues/14) · `bug` · `needs-info`
-- [ ] [#15 其他细节修复](https://github.com/XiaoXie0627/TokenBar/issues/15) · `bug` · `needs-info`
+[GitHub Issues](https://github.com/XiaoXie0627/TokenBar/issues) · [开发计划](docs/architecture/plan.md) · [验收清单](docs/architecture/checks.md)

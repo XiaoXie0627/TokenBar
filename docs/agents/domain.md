@@ -13,7 +13,7 @@ Read [GLOSSARY.md](../../GLOSSARY.md) and the relevant architecture decision rec
 - Alert thresholds, recovery, scheduling and delivery: [observed quota alerts](../adr/0008-observed-quota-alerts.md).
 - Annual collection, reporting and export: [read-only Replay](../adr/0009-read-only-replay.md) alongside the incremental index.
 
-For module ownership and cross-feature invariants, see the [target architecture](../architecture/README.md). For sequencing and acceptance checks, use the [migration plan](../architecture/plan.md) and [checklist](../architecture/checks.md); verify actual blockers in GitHub before selecting work.
+For module ownership and cross-feature invariants, see the [target architecture](../architecture/README.md). For task order, see [TODO.md](../../TODO.md). For migration scope and acceptance, use the [migration plan](../architecture/plan.md) and [checklist](../architecture/checks.md).
 
 If a topic has no record, proceed without creating a placeholder.
 

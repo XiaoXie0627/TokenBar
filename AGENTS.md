@@ -40,7 +40,7 @@
 
 ### Issue tracker
 
-For specs, tickets, dependencies, and [TODO.md](TODO.md) sync, use GitHub Issues in `XiaoXie0627/TokenBar`. See [issue-tracker.md](docs/agents/issue-tracker.md).
+For specs, flat `T01`, `T02` task ordering and [TODO.md](TODO.md) sync, use GitHub Issues in `XiaoXie0627/TokenBar`. See [issue-tracker.md](docs/agents/issue-tracker.md).
 
 ### Triage labels
 

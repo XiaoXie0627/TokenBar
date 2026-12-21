@@ -10,4 +10,4 @@ Use one triage role per open ticket. Keep type labels such as `bug`, `enhancemen
 | `ready-for-human` | `ready-for-human` | The task is understood but requires human judgment or implementation. |
 | `wontfix` | `wontfix` | A maintainer has decided not to pursue it. Record the reason and close the issue. |
 
-When new information arrives, reassess the ticket rather than automatically promoting it to `ready-for-agent`. Track dependencies separately: a well-specified ticket can still have open blockers. Follow the [tracker workflow](issue-tracker.md) to change roles and refresh the index.
+When new information arrives, reassess the ticket rather than automatically promoting it to `ready-for-agent`. A T number gives the suggested order, not the triage role. Follow the [tracker workflow](issue-tracker.md) to change roles and refresh the index.
