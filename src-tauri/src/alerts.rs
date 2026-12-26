@@ -48,6 +48,8 @@ pub struct QuotaAlertItem {
     pub provider: String,
     #[serde(default)]
     pub scope_epoch: u64,
+    #[serde(default)]
+    pub reading_id: u64,
     pub group_name: String,
     pub group_short_name: String,
     pub window: QuotaWindowKind,
@@ -325,6 +327,7 @@ impl AlertTracker {
                         ),
                         provider: provider_id.to_string(),
                         scope_epoch: 0,
+                        reading_id: 0,
                         group_name: group.name.clone(),
                         group_short_name: short,
                         window: kind,
@@ -400,6 +403,7 @@ impl AlertTracker {
                 ),
                 provider: provider_id.to_string(),
                 scope_epoch: 0,
+                reading_id: 0,
                 group_name: group_name.to_string(),
                 group_short_name: group_short_name.to_string(),
                 window,

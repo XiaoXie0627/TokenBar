@@ -103,6 +103,7 @@ pub struct ProviderQuotaState {
     pub authentication: Authentication,
     pub identity: IdentityEvidence,
     pub scope_epoch: u64,
+    pub reading_id: u64,
     pub read_status: ReadStatus,
     pub failure: Option<ReadFailure>,
     pub billing: BillingKind,
@@ -140,6 +141,7 @@ struct ProviderRuntimeState {
     read_failure: Option<ReadFailure>,
     refresh_id: u64,
     scope_epoch: u64,
+    reading_id: u64,
     cache_dirty: bool,
     cache_generation: u64,
     cache_fence_dirty: bool,
@@ -552,15 +554,19 @@ fn provider_availability(
     }
 }
 
-/// Returns true when the same local availability exposed to the UI permits a probe.
+fn current_availability(provider: &str, settings: &AppSettings) -> Availability {
+    provider_availability(
+        ProviderCapabilities::for_provider(provider),
+        detect_provider_path(provider, settings).as_deref(),
+        has_custom_provider_path(provider, settings),
+        || has_local_provider_logs(provider),
+    )
+}
+
+/// Offline refreshability does not establish live balance availability.
 fn is_provider_refreshable(provider: &str, settings: &AppSettings) -> bool {
     matches!(
-        provider_availability(
-            ProviderCapabilities::for_provider(provider),
-            detect_provider_path(provider, settings).as_deref(),
-            has_custom_provider_path(provider, settings),
-            || has_local_provider_logs(provider),
-        ),
+        current_availability(provider, settings),
         Availability::CliDetected | Availability::LocalUsageOnly | Availability::DesktopDetected
     )
 }
@@ -1249,7 +1255,7 @@ fn local_today_ymd() -> String {
         .to_string()
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn tray_stale_label(time: &str, zh: bool) -> String {
     let local = DateTime::parse_from_rfc3339(time).ok().map(|time| {
         time.with_timezone(&chrono::Local)
@@ -1291,7 +1297,7 @@ fn tray_quota_inputs(
             snap.cached = ReadStatus::for_reading(
                 Some(snap),
                 entry.read_failure.is_some() || entry.last_error.is_some(),
-                is_provider_refreshable(id, settings),
+                current_availability(id, settings),
             ) == ReadStatus::Stale;
         }
         snapshots.insert(id.to_string(), snapshot);
@@ -1694,7 +1700,7 @@ fn build_hover_preview_payload(state: &AppStateHandle, seq: u64) -> TrayHoverPre
     };
 
     let is_zh = lang == "zh";
-    let active_available = is_provider_refreshable(active_id, &settings);
+    let active_available = current_availability(active_id, &settings);
     // 步骤2：刷新进度不替代读数可信度；仍展示的历史值必须携带上次成功时间。
     let active_stale = ReadStatus::for_reading(
         snapshot.as_ref(),
@@ -1769,7 +1775,7 @@ fn build_hover_preview_payload(state: &AppStateHandle, seq: u64) -> TrayHoverPre
             None
         };
         if rem.is_some() || status_tag.is_some() {
-            let other_available = is_provider_refreshable(pid, &settings);
+            let other_available = current_availability(pid, &settings);
             let other_stale =
                 ReadStatus::for_reading(Some(&snap), other_has_error, other_available)
                     == ReadStatus::Stale;
@@ -2279,8 +2285,10 @@ fn present_pending_toast(app: &AppHandle, state: &AppStateHandle, target_seq: u6
             pending.theme = theme;
             pending.resolved_theme = resolved.clone();
             if main_visible {
-                let payload = guard.pending_toast_alert.take().unwrap();
-                let _ = app_clone.emit_to("main", "quota-alert", &payload);
+                if let Some(payload) = guard.current_pending_alert() {
+                    let _ = app_clone.emit_to("main", "quota-alert", &payload);
+                }
+                guard.pending_toast_alert = None;
                 return;
             }
             resolved
@@ -2300,8 +2308,7 @@ fn present_pending_toast(app: &AppHandle, state: &AppStateHandle, target_seq: u6
             // Wait for `toast.js` to render & invoke `show_alert_toast_window(seq)` to avoid stale-frame flash.
             let guard = state_clone.inner.0.lock().unwrap();
             if let Some(payload) = guard
-                .pending_toast_alert
-                .as_ref()
+                .current_pending_alert()
                 .filter(|p| p.seq == target_seq)
             {
                 let _ = app_clone.emit_to(TOAST_WINDOW_LABEL, "quota-alert-toast", payload);
@@ -2361,12 +2368,7 @@ fn present_pending_toast(app: &AppHandle, state: &AppStateHandle, target_seq: u6
     });
 }
 
-fn dispatch_quota_alert(
-    app: &AppHandle,
-    state: &AppStateHandle,
-    mut payload: QuotaAlertPayload,
-    scope: Option<(&'static str, u64)>,
-) {
+fn dispatch_quota_alert(app: &AppHandle, state: &AppStateHandle, payload: QuotaAlertPayload) {
     if payload.items.is_empty() {
         return;
     }
@@ -2379,15 +2381,15 @@ fn dispatch_quota_alert(
         let seq = {
             // 步骤1：投递与失效串行。迟到结果不能直接提醒，也不能写入待发 Toast。
             let mut guard = state.inner.0.lock().unwrap();
-            if scope.is_some_and(|(id, epoch)| !guard.can_dispatch_alert(id, epoch)) {
+            let Some(mut payload) = guard.deliverable_alert(payload) else {
                 return;
-            }
+            };
             if main_visible {
                 let _ = handle.emit_to("main", "quota-alert", &payload);
                 return;
             }
             // 步骤2：沿用原合并行为，只传新序号，不把正文交给异步窗口回调。
-            if let Some(existing) = guard.pending_toast_alert.take() {
+            if let Some(existing) = guard.current_pending_alert() {
                 if !payload.is_test && !existing.is_test {
                     payload.items = alerts::merge_alert_items(existing.items, payload.items);
                 }
@@ -2484,7 +2486,7 @@ fn fetch_provider_quota_once(
     provider_id: &str,
     custom_path: Option<&str>,
     timeout: Duration,
-) -> (Result<QuotaSnapshot, String>, AuthEvidence) {
+) -> quota_probe::ProbeResult {
     // 步骤1：选择官方适配器，认证证据与额度查询结果独立返回。
     let mut evidence = AuthEvidence::default();
     let result = match provider_id {
@@ -2503,20 +2505,9 @@ fn fetch_provider_quota_once(
         PROVIDER_DSH => dsh_quota::fetch_dsh_quota(custom_path, timeout, &mut evidence),
         _ => pty_quota::fetch_live_quota(custom_path, timeout, &mut evidence),
     };
-    // 步骤2：缺少认证结果时，仅用本轮成功读数的计费类型补充状态，不推测身份。
-    if evidence.authentication == Authentication::Unknown && is_networked_provider(provider_id) {
-        if let Ok(snapshot) = result.as_ref() {
-            match BillingKind::from_snapshot(
-                ProviderCapabilities::for_provider(provider_id),
-                Some(snapshot),
-            ) {
-                BillingKind::Percentage | BillingKind::Balance | BillingKind::NoPersonalQuota => {
-                    evidence.signed_in(None)
-                }
-                BillingKind::ApiKey => evidence.not_required(),
-                _ => {}
-            }
-        }
+    // 步骤2：由认证域判断成功读数能否补充登录证据，保持认证与额度分别交付。
+    if let Ok(snapshot) = &result {
+        evidence.complete_from_reading(provider_id, snapshot);
     }
     (result, evidence)
 }
@@ -2663,46 +2654,25 @@ fn trigger_refresh_provider(
         let mut reset_guard = RefreshingResetGuard::new(app.clone(), state.clone(), ticket);
         let timeout = Duration::from_secs(QUERY_TIMEOUT_SECS);
         // 步骤1：读取官方 CLI；网络重试不吞掉独立认证证据，也不把代理错误当退出。
-        let mut prior_auth = None;
-        let (res, evidence) = if is_networked_provider(provider_id) {
+        let fetch = |limit| fetch_provider_quota_once(provider_id, custom_path.as_deref(), limit);
+        let (probe, prior_auth) = if is_networked_provider(provider_id) {
             let initial_plan = cli_proxy::resolve_cli_proxy_plan();
-            let first = cli_proxy::with_proxy_plan_override(initial_plan.clone(), || {
-                fetch_provider_quota_once(provider_id, custom_path.as_deref(), timeout)
-            });
-            if let Err(first_err) = &first.0 {
-                if cli_proxy::looks_like_transient_network_error(first_err) {
-                    if let Some(fallback_plan) =
-                        cli_proxy::fallback_proxy_plan_after_error(&initial_plan)
-                    {
-                        let mut retry = cli_proxy::with_proxy_plan_override(fallback_plan, || {
-                            fetch_provider_quota_once(
-                                provider_id,
-                                custom_path.as_deref(),
-                                timeout.min(Duration::from_secs(18)),
-                            )
-                        });
-                        if retry.0.is_ok() || retry.1.authentication != Authentication::Unknown {
-                            if retry.1.authentication == Authentication::Unknown {
-                                retry.1 = first.1;
-                            } else {
-                                // 两次独立认证观察都参与失效判断；不为第二次未知身份补猜账号。
-                                prior_auth = Some(first.1);
-                            }
-                            retry
-                        } else {
-                            first
-                        }
-                    } else {
-                        first
-                    }
-                } else {
-                    first
-                }
-            } else {
-                first
-            }
+            let first =
+                cli_proxy::with_proxy_plan_override(initial_plan.clone(), || fetch(timeout));
+            let retry = first
+                .0
+                .as_ref()
+                .err()
+                .filter(|err| cli_proxy::looks_like_transient_network_error(err))
+                .and_then(|_| cli_proxy::fallback_proxy_plan_after_error(&initial_plan))
+                .map(|plan| {
+                    cli_proxy::with_proxy_plan_override(plan, || {
+                        fetch(timeout.min(Duration::from_secs(18)))
+                    })
+                });
+            quota_probe::select_probe_result(first, retry)
         } else {
-            fetch_provider_quota_once(provider_id, custom_path.as_deref(), timeout)
+            (fetch(timeout), None)
         };
 
         let effects = {
@@ -2710,7 +2680,7 @@ fn trigger_refresh_provider(
             state.inner.0.lock().unwrap().commit_provider_probe(
                 ticket,
                 &storage::QuotaCachePaths::for_provider(provider_id),
-                (res, evidence),
+                probe,
                 prior_auth,
             )
         };
@@ -2727,12 +2697,7 @@ fn trigger_refresh_provider(
             refresh_pruned_toast(&app, &state, replacement);
         }
         if let Some(payload) = effects.alert {
-            dispatch_quota_alert(
-                &app,
-                &state,
-                payload,
-                Some((provider_id, effects.scope_epoch)),
-            );
+            dispatch_quota_alert(&app, &state, payload);
         }
     });
 }
@@ -3487,13 +3452,17 @@ fn reveal_main_window(
     // 步骤2：在同一临界区取出并转发仍有效的提醒，然后收起原 Toast。
     let seq = {
         let mut guard = state.inner.0.lock().unwrap();
-        guard.pending_toast_alert.take().map(|mut payload| {
-            if forward_pending_alert {
+        guard.pending_toast_alert.take().map(|payload| {
+            let seq = payload.seq;
+            if let Some(mut payload) = guard
+                .deliverable_alert(payload)
+                .filter(|_| forward_pending_alert)
+            {
                 payload.theme = guard.settings.theme.clone();
                 payload.resolved_theme = guard.effective_theme();
                 let _ = app.emit_to("main", "quota-alert", &payload);
             }
-            payload.seq
+            seq
         })
     };
     if app.get_webview_window(TOAST_WINDOW_LABEL).is_some() {
@@ -4755,7 +4724,7 @@ async fn test_quota_alert(
     };
     let state_handle = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        dispatch_quota_alert(&app, &state_handle, payload, None);
+        dispatch_quota_alert(&app, &state_handle, payload);
     })
     .await
     .map_err(|e| format!("Alert dispatch task failed: {e}"))?;
@@ -4765,7 +4734,7 @@ async fn test_quota_alert(
 #[tauri::command]
 fn get_pending_alert(state: State<'_, AppStateHandle>) -> Option<QuotaAlertPayload> {
     let guard = state.inner.0.lock().unwrap();
-    guard.pending_toast_alert.clone().map(|mut payload| {
+    guard.current_pending_alert().map(|mut payload| {
         payload.theme = guard.settings.theme.clone();
         payload.resolved_theme = guard.effective_theme();
         payload
@@ -4895,8 +4864,7 @@ fn show_alert_toast_window(
             .0
             .lock()
             .unwrap()
-            .pending_toast_alert
-            .as_ref()
+            .current_pending_alert()
             .map(|p| p.seq);
         if !macos_window::should_reveal_toast(pending_seq, seq, main_visible) {
             return;
@@ -4939,7 +4907,7 @@ fn open_main_from_toast(app: AppHandle, state: State<'_, AppStateHandle>) {
     let alert_provider = {
         let guard = state.inner.0.lock().unwrap();
         guard
-            .pending_toast_alert
+            .current_pending_alert()
             .as_ref()
             .and_then(|p| p.items.first())
             .map(|item| storage::normalize_provider(&item.provider).to_string())
@@ -5464,16 +5432,34 @@ pub fn run() {
     });
 }
 
+#[cfg(all(test, unix))]
+fn synthetic_cli(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    // 步骤1：仅在独占目录写入合成脚本，禁止覆盖已存在的命令。
+    let path = dir.join(name);
+    writeln!(
+        std::fs::File::create_new(&path).unwrap(),
+        "#!/bin/sh\n{body}"
+    )
+    .unwrap();
+    // 步骤2：关闭写句柄后只给当前用户执行权，供多个适配器测试调用。
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    path
+}
+
 #[cfg(test)]
 fn workspace_test_dir(prefix: &str) -> std::path::PathBuf {
     // 步骤1：就近寻找工作区临时目录；保留已指向其子目录的 TMPDIR/TEMP，普通 CI 用平台默认值。
     let configured = std::env::temp_dir();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
-        .find(|dir| dir.join("AGENTS.md").is_file() && dir.join("tmp").is_dir())
+        .skip(2) // 跳过 src-tauri 和项目自身，外层 AGENTS.md 标识工作区。
+        .find(|dir| dir.join("AGENTS.md").is_file())
         .map(|dir| dir.join("tmp"))
         .filter(|dir| !configured.starts_with(dir))
         .unwrap_or(configured);
+    std::fs::create_dir_all(&root).expect("create workspace tmp directory");
     // 步骤2：独占创建每个用例的目录，禁用析构硬删除，按工作区策略保留合成证据。
     tempfile::Builder::new()
         .prefix(prefix)
@@ -6369,20 +6355,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn synthetic_cli(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let path = dir.join(name);
-        use std::io::Write;
-        writeln!(
-            std::fs::File::create_new(&path).unwrap(),
-            "#!/bin/sh\n{body}"
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
-    }
-
-    #[cfg(unix)]
     #[test]
     fn official_rpc_probe_separates_explicit_exit_unknown_identity_account_change_proxy_and_timeout(
     ) {
@@ -6473,11 +6445,11 @@ mod tests {
     fn grok_proxy_in_any_rpc_does_not_sign_out_the_provider() {
         // 步骤1：只改变代理失败所属的 RPC，模拟同一条含数字状态码的认证提示。
         let dir = crate::workspace_test_dir("tokenbar-grok-proxy-");
-        for response_id in [1, 2, 3] {
+        for (response_id, field) in [(1, "code"), (2, "code"), (3, "code"), (2, "statusCode")] {
             let mut script = String::new();
             for id in 1..=response_id {
                 let response = if id == response_id {
-                    serde_json::json!({"id": id, "error": {"code": 407, "message": "Authentication required"}})
+                    serde_json::json!({"id": id, "error": {(field): 407, "message": "Authentication required"}})
                 } else {
                     serde_json::json!({"id": id, "result": {}})
                 };
@@ -6486,7 +6458,7 @@ mod tests {
                 ));
             }
             // 步骤2：执行完整合成握手；只有代理失败，不应有退出或账号范围证据。
-            let path = synthetic_cli(&dir, &format!("grok-{response_id}"), &script);
+            let path = synthetic_cli(&dir, &format!("grok-{response_id}-{field}"), &script);
             let (result, evidence) =
                 fetch_provider_quota_once(PROVIDER_GROK, path.to_str(), Duration::from_secs(2));
             assert_eq!(evidence.authentication, Authentication::Unknown);
@@ -6641,11 +6613,13 @@ mod tests {
             let plan =
                 tray_render::build_tray_render_plan(&state.settings, &snapshots, &refreshing, None);
             assert_eq!(plan.quota_items[0].value, "64%*");
+            assert!(linux_tray::summary(&plan, false)[0].contains("Last synced"));
             assert_eq!(
                 plan.quota_items[0].stale_since.as_deref(),
                 Some(timestamp.as_str())
             );
             assert!(!state.providers[id].snapshot.as_ref().unwrap().cached);
+            assert!(!state.can_dispatch_alert(id, 0, 1));
         }
         assert_eq!(handle.view().providers[id].read_status, ReadStatus::Stale);
         // 步骤2：暂停在下次重检开始后，旧额度、标记及上次成功时间必须同时保留。
@@ -6662,6 +6636,107 @@ mod tests {
         assert!(hover.refreshing && hover.stale);
         assert_eq!(hover.primary_remaining_percent, Some(64.0));
         assert_eq!(hover.fetched_at.as_deref(), Some(timestamp.as_str()));
+    }
+
+    #[test]
+    fn c08_delayed_alert_must_match_the_current_reading_and_cli() {
+        // 步骤1：使用测试进程自身作可执行路径，仅探测存在性，不运行或接触真实 CLI。
+        let id = PROVIDER_CODEX;
+        let root = crate::workspace_test_dir("tokenbar-c08-delivery-");
+        let cache =
+            storage::QuotaCachePaths::in_dirs(id, &root, &root.join("legacy"), &root.join("older"));
+        let handle = synthetic_quota_state(id, &cache);
+        let executable = std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        {
+            let mut state = handle.inner.0.lock().unwrap();
+            state.settings.custom_codex_path = Some(executable.clone());
+            state.settings.low_quota_alert_enabled = true;
+        }
+        let low = synthetic_probe(
+            &handle,
+            &cache,
+            id,
+            Ok(make_snap(id, "Codex", None, Some(8.0))),
+            AuthEvidence::default(),
+        );
+        let payload = low.alert.unwrap();
+        let wire = serde_json::to_value(&payload).unwrap();
+        assert_eq!(wire["items"][0]["reading_id"], 1);
+        assert_eq!(
+            serde_json::to_value(handle.view()).unwrap()["providers"][id]["reading_id"],
+            1
+        );
+        // 步骤2：隐藏主窗后 CLI 消失，排队的正文不再可见；恢复后新读数也不能复活上一条提醒。
+        {
+            let mut state = handle.inner.0.lock().unwrap();
+            state.replace_pending_toast(payload);
+            assert!(state.current_pending_alert().is_some());
+            state.settings.custom_codex_path =
+                Some(root.join("missing").to_string_lossy().into_owned());
+            assert!(state.current_pending_alert().is_none());
+            state.settings.custom_codex_path = Some(executable);
+        }
+        synthetic_probe(
+            &handle,
+            &cache,
+            id,
+            Ok(make_snap(id, "Codex", None, Some(90.0))),
+            AuthEvidence::default(),
+        );
+        assert!(handle
+            .inner
+            .0
+            .lock()
+            .unwrap()
+            .current_pending_alert()
+            .is_none());
+    }
+
+    #[test]
+    fn c08_timeout_revokes_pending_low_alert_without_changing_account() {
+        // 步骤1：主窗隐藏时入队真实低额提醒，记录原序号供延迟显示回调使用。
+        let id = PROVIDER_CODEX;
+        let root = crate::workspace_test_dir("tokenbar-c08-pending-");
+        let cache =
+            storage::QuotaCachePaths::in_dirs(id, &root, &root.join("legacy"), &root.join("older"));
+        let handle = synthetic_quota_state(id, &cache);
+        handle
+            .inner
+            .0
+            .lock()
+            .unwrap()
+            .settings
+            .low_quota_alert_enabled = true;
+        let low = synthetic_probe(
+            &handle,
+            &cache,
+            id,
+            Ok(make_snap(id, "Codex", None, Some(8.0))),
+            AuthEvidence::default(),
+        );
+        let seq = handle
+            .inner
+            .0
+            .lock()
+            .unwrap()
+            .replace_pending_toast(low.alert.unwrap());
+        // 步骤2：同一账号超时后重新打开主窗，不得再有可转发正文，也不能重显旧序号。
+        let failed = synthetic_probe(
+            &handle,
+            &cache,
+            id,
+            Err("timeout".into()),
+            AuthEvidence::default(),
+        );
+        let state = handle.inner.0.lock().unwrap();
+        assert_eq!(state.providers[id].scope_epoch, 0);
+        assert!(state.pending_toast_alert.is_none());
+        let removed = failed.toast_replacement.unwrap();
+        assert_eq!(removed.old_seq, seq);
+        assert_eq!(removed.replacement, None);
     }
 
     #[test]
@@ -6721,6 +6796,7 @@ mod tests {
             let plan =
                 tray_render::build_tray_render_plan(&state.settings, &snapshots, &refreshing, None);
             assert_eq!(plan.quota_items[0].value, "64%*");
+            assert!(linux_tray::summary(&plan, false)[0].contains("Last synced"));
             assert_eq!(
                 plan.quota_items[0].stale_since.as_deref(),
                 Some(success_time.as_str())
@@ -6882,6 +6958,52 @@ mod tests {
     }
 
     #[test]
+    fn c08_retry_preserves_a_prior_account_change_without_guessing_retry_identity() {
+        // 步骤1：A 已有缓存，第一次尝试明确观察 B，第二次成功但未提供邮箱。
+        let id = PROVIDER_ANTIGRAVITY;
+        let root = crate::workspace_test_dir("tokenbar-c08-retry-");
+        let cache =
+            storage::QuotaCachePaths::in_dirs(id, &root, &root.join("legacy"), &root.join("older"));
+        let handle = synthetic_quota_state(id, &cache);
+        let mut old = make_snap(id, "Gemini", None, Some(64.0));
+        old.account = Some("old@synthetic.invalid".into());
+        synthetic_probe(
+            &handle,
+            &cache,
+            id,
+            Ok(old),
+            synthetic_scope("old@synthetic.invalid"),
+        );
+        let mut new = make_snap(id, "Gemini", None, Some(90.0));
+        new.account = None;
+        let mut retry = AuthEvidence::default();
+        retry.complete_from_reading(id, &new);
+        let (probe, prior) = quota_probe::select_probe_result(
+            (
+                Err("timeout".into()),
+                synthetic_scope("new@synthetic.invalid"),
+            ),
+            Some((Ok(new), retry)),
+        );
+        // 步骤2：提交两次证据后代际已变，不能借用旧邮箱，也不把重试身份推断为已知。
+        let mut state = handle.inner.0.lock().unwrap();
+        let ticket =
+            state
+                .providers
+                .get_mut(id)
+                .unwrap()
+                .begin_probe(id, RefreshOrigin::Manual, None);
+        state
+            .commit_provider_probe(ticket, &cache, probe, prior)
+            .unwrap();
+        let entry = &state.providers[id];
+        assert_eq!(entry.scope_epoch, 1);
+        assert_eq!(entry.observed_auth.identity, IdentityEvidence::Unknown);
+        assert_eq!(entry.observed_auth.authentication, Authentication::SignedIn);
+        assert!(cache.load().snapshot.unwrap().account.is_none());
+    }
+
+    #[test]
     fn c08_known_switch_after_restart_revokes_only_old_scope_alerts() {
         let root = crate::workspace_test_dir("tokenbar-c08-switch-");
         let id = PROVIDER_CODEX;
@@ -6958,7 +7080,7 @@ mod tests {
         assert_eq!(revoked.old_seq, old_seq);
         {
             let state = restarted.inner.0.lock().unwrap();
-            assert!(!state.can_dispatch_alert(id, first.scope_epoch));
+            assert!(!state.can_dispatch_alert(id, 0, 2));
             let pending = state.pending_toast_alert.as_ref().unwrap();
             assert_eq!(Some(pending.seq), revoked.replacement);
             assert_eq!(pending.items.len(), 1);
@@ -7046,12 +7168,13 @@ mod tests {
     #[test]
     fn provider_wire_keeps_balance_and_offline_billing_distinct_from_availability_and_refresh() {
         use serde_json::{json, Value};
+        // 步骤1：同一笔有效余额在 CLI 可用时是实时读数，仅有本地日志时必须标旧。
         let mut balance = make_snap(PROVIDER_DSH, "unused", None, None);
         balance.groups.clear();
         balance.balance = Some(serde_json::from_value(json!({"recharge":[],"bonus":[]})).unwrap());
         let published = serde_json::to_value(
             ProviderRuntimeState {
-                snapshot: Some(balance),
+                snapshot: Some(balance.clone()),
                 refreshing: true,
                 ..Default::default()
             }
@@ -7075,6 +7198,18 @@ mod tests {
             published["capabilities"],
             json!({"percentage_quota":false,"account_balance":true,"official_cli":true,"local_usage":true})
         );
+        let local = ProviderRuntimeState {
+            snapshot: Some(balance),
+            ..Default::default()
+        }
+        .publish(
+            PROVIDER_DSH,
+            Availability::LocalUsageOnly,
+            None,
+            Instant::now(),
+        );
+        assert_eq!(local.read_status, ReadStatus::Stale);
+        // 步骤2：没有快照的缺失 CLI 不伪造登录、失败或零值，离线来源仍保留用量能力。
         let missing = serde_json::to_value(ProviderRuntimeState::default().publish(
             PROVIDER_CODEX,
             Availability::CliMissing,

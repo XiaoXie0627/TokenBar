@@ -10,6 +10,27 @@ use super::{
 use chrono::{DateTime, Utc};
 use std::time::Instant;
 
+pub(super) type ProbeResult = (Result<QuotaSnapshot, String>, AuthEvidence);
+
+pub(super) fn select_probe_result(
+    first: ProbeResult,
+    retry: Option<ProbeResult>,
+) -> (ProbeResult, Option<AuthEvidence>) {
+    // 步骤1：重试未发生，或既失败又没有认证证据时，保留首次诊断和身份。
+    let Some((result, evidence)) = retry else {
+        return (first, None);
+    };
+    if evidence.authentication == Authentication::Unknown {
+        return if result.is_ok() {
+            ((result, first.1), None)
+        } else {
+            (first, None)
+        };
+    }
+    // 步骤2：两次独立观察按原顺序交给提交边界，不让后续成功吞掉先前的退出或换号。
+    ((result, evidence), Some(first.1))
+}
+
 pub(super) struct ToastReplacement {
     pub(super) old_seq: u64,
     pub(super) replacement: Option<u64>,
@@ -172,7 +193,7 @@ impl ProviderRuntimeState {
             });
         // 步骤2：从真实快照判定计费和读数新鲜度；零额度与缺失快照各自独立。
         let read_status =
-            ReadStatus::for_reading(self.snapshot.as_ref(), failure.is_some(), !unavailable);
+            ReadStatus::for_reading(self.snapshot.as_ref(), failure.is_some(), availability);
         ProviderQuotaState {
             provider: provider.into(),
             billing: BillingKind::from_snapshot(capabilities, self.snapshot.as_ref()),
@@ -189,6 +210,7 @@ impl ProviderRuntimeState {
             authentication,
             identity: self.observed_auth.identity,
             scope_epoch: self.scope_epoch,
+            reading_id: self.reading_id,
             read_status,
             failure,
         }
@@ -204,7 +226,7 @@ impl SharedState {
     }
 
     fn remove_pending_provider_alerts(&mut self, provider: &str) -> Option<ToastReplacement> {
-        // 步骤1：只移除旧账号的真实提醒，保留其他来源及独立的手动测试。
+        // 步骤1：只移除已失效或标旧的真实提醒，保留其他来源及独立的手动测试。
         let pending = self.pending_toast_alert.as_mut()?;
         if pending.is_test || !pending.items.iter().any(|item| item.provider == provider) {
             return None;
@@ -220,10 +242,45 @@ impl SharedState {
         })
     }
 
-    pub(super) fn can_dispatch_alert(&self, provider: &str, scope_epoch: u64) -> bool {
+    pub(super) fn current_pending_alert(&self) -> Option<QuotaAlertPayload> {
+        self.deliverable_alert(self.pending_toast_alert.clone()?)
+    }
+
+    pub(super) fn deliverable_alert(
+        &self,
+        mut payload: QuotaAlertPayload,
+    ) -> Option<QuotaAlertPayload> {
+        // 步骤1：手动测试独立于额度；真实提醒在每个异步交接点都按来源复核可用性。
+        if !payload.is_test {
+            let mut eligible = std::collections::HashMap::new();
+            payload.items.retain(|item| {
+                *eligible
+                    .entry((item.provider.clone(), item.scope_epoch, item.reading_id))
+                    .or_insert_with(|| {
+                        self.can_dispatch_alert(&item.provider, item.scope_epoch, item.reading_id)
+                    })
+            });
+        }
+        // 步骤2：只交付仍有效的条目，空载荷不打开窗口，也不转发到主窗。
+        (!payload.items.is_empty()).then_some(payload)
+    }
+
+    pub(super) fn can_dispatch_alert(
+        &self,
+        provider: &str,
+        scope_epoch: u64,
+        reading_id: u64,
+    ) -> bool {
         self.providers.get(provider).is_some_and(|entry| {
             entry.scope_epoch == scope_epoch
-                && entry.snapshot.as_ref().is_some_and(|snap| !snap.cached)
+                && entry.reading_id == reading_id
+                && entry.observed_auth.authentication != Authentication::SignedOut
+                && entry.snapshot.is_some()
+                && ReadStatus::for_reading(
+                    entry.snapshot.as_ref(),
+                    entry.read_failure.is_some() || entry.last_error.is_some(),
+                    super::current_availability(provider, &self.settings),
+                ) == ReadStatus::Fresh
         })
     }
 }
@@ -238,7 +295,6 @@ pub(super) struct ProbeTicket {
 
 pub(super) struct ProbeEffects {
     pub(super) alert: Option<QuotaAlertPayload>,
-    pub(super) scope_epoch: u64,
     pub(super) toast_replacement: Option<ToastReplacement>,
     pub(super) notify_scheduler: bool,
 }
@@ -248,7 +304,7 @@ impl SharedState {
         &mut self,
         ticket: ProbeTicket,
         cache: &storage::QuotaCachePaths,
-        (res, evidence): (Result<QuotaSnapshot, String>, AuthEvidence),
+        (res, evidence): ProbeResult,
         prior_auth: Option<AuthEvidence>,
     ) -> Option<ProbeEffects> {
         // 步骤1：刷新代际过期时，不读取或修改快照、缓存、调度与提醒。
@@ -290,9 +346,6 @@ impl SharedState {
             self.alert_tracker.forget_provider(provider_id);
             self.pending_hover_preview = None;
         }
-        let toast_replacement = invalidated
-            .then(|| self.remove_pending_provider_alerts(provider_id))
-            .flatten();
         let prev_snapshot = (!invalidated).then_some(prev_snapshot).flatten();
         let res = res.and_then(|snapshot| {
             let signed_out = self.providers[provider_id].observed_auth.authentication
@@ -310,7 +363,11 @@ impl SharedState {
                 Ok(snapshot)
             }
         });
-        // 步骤3：只把新读取交给提醒和持久化；旧值与离线用量始终分开。
+        // 步骤3：读取失败也要撤销待发提醒；不改变账号范围或重置该账号的阈值历史。
+        let toast_replacement = (invalidated || res.is_err())
+            .then(|| self.remove_pending_provider_alerts(provider_id))
+            .flatten();
+        // 步骤4：只把新读取交给提醒和持久化；旧值与离线用量始终分开。
         let payload = match res {
             Ok(mut snapshot) => {
                 snapshot.provider = provider_id.to_string();
@@ -356,11 +413,13 @@ impl SharedState {
                 let mut items = self.alert_tracker.evaluate(&snapshot, enabled, &thresholds);
                 for item in &mut items {
                     item.scope_epoch = self.providers[provider_id].scope_epoch;
+                    item.reading_id = refresh_id;
                 }
 
                 let entry = self.providers.entry(provider_id.to_string()).or_default();
                 entry.refreshing = false;
                 entry.cooldown_until = None;
+                entry.reading_id = refresh_id;
                 entry.snapshot = Some(snapshot);
                 entry.cache_dirty = true;
                 entry.last_error = None;
@@ -401,10 +460,9 @@ impl SharedState {
         if entry.cache_dirty {
             entry.persist_cache(provider_id, cache);
         }
-        let scope_epoch = entry.scope_epoch;
         self.quota_revision = self.quota_revision.wrapping_add(1);
 
-        // 步骤4：只在所有工作结束时推进调度，返回本轮提醒代际供发布时复核。
+        // 步骤5：只在所有工作结束时推进调度，返回本轮提醒代际供发布时复核。
         let any_still_refreshing =
             self.auto_sweep.launching || self.providers.values().any(|p| p.refreshing);
         if !any_still_refreshing {
@@ -424,7 +482,6 @@ impl SharedState {
         }
         Some(ProbeEffects {
             alert: payload,
-            scope_epoch,
             toast_replacement,
             notify_scheduler: !any_still_refreshing,
         })

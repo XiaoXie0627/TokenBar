@@ -108,6 +108,10 @@ fn parse_balance(out: &str, evidence: &mut AuthEvidence) -> Result<Option<Accoun
             evidence.signed_out();
             return Ok(None);
         }
+        Some("proxy-authentication") => {
+            return Err("Proxy authentication required (HTTP 407).".into())
+        }
+        Some("timeout") => return Err("DeepSeek Harness account request timed out.".into()),
         Some("ready") => {}
         _ => return Err(failed.into()),
     }
@@ -123,6 +127,28 @@ fn parse_balance(out: &str, evidence: &mut AuthEvidence) -> Result<Option<Accoun
     }
     evidence.signed_in(None);
     Ok(Some(balance))
+}
+
+fn balance_from_command(
+    code: i32,
+    out: &str,
+    stderr: &str,
+    evidence: &mut AuthEvidence,
+) -> Result<Option<AccountBalance>, String> {
+    // 步骤1：正常退出时优先接收插件给出的钱包、认证或已脱敏的传输结果。
+    let failure = if code == 0 {
+        match parse_balance(out, evidence) {
+            Err(error) if ReadFailure::from_diagnostic(&error) == ReadFailure::Other => error,
+            result => return result,
+        }
+    } else {
+        "DeepSeek Harness account service unavailable. Check your dsh version.".into()
+    };
+    // 步骤2：通用失败与异常退出共用白名单分类，不把进程输出发送到窗口。
+    if let Some(reason) = ReadFailure::safe_transport_message(&format!("{stderr} {out}")) {
+        return Err(format!("DeepSeek Harness account request failed: {reason}"));
+    }
+    Err(failure)
 }
 
 pub fn fetch_dsh_quota(
@@ -191,17 +217,10 @@ fn fetch_from_home(
         version,
         timeout.saturating_sub(start.elapsed()),
     )?;
-    if code != 0 {
-        // 只返回已知传输原因，不把账号查询的原始输出发送到窗口。
-        if let Some(reason) = ReadFailure::safe_transport_message(&format!("{stderr} {out}")) {
-            return Err(format!("DeepSeek Harness account request failed: {reason}"));
-        }
-        return Err("DeepSeek Harness account service unavailable. Check your dsh version.".into());
-    }
     snapshot.cli_version = Some(version.to_owned());
     snapshot.agy_binary = binary.to_string_lossy().into_owned();
     // 步骤3：保留独立认证证据；明确退出仍返回离线结果，空钱包是有效余额。
-    snapshot.balance = parse_balance(&out, evidence)?;
+    snapshot.balance = balance_from_command(code, &out, &stderr, evidence)?;
     if snapshot.balance.is_some() {
         snapshot.source = "official_dsh_cli".into();
         snapshot.plan = Some("API Balance".into());
@@ -728,6 +747,53 @@ mod tests {
             let (report, _) = index.local_token_usage(Some("dsh"), true);
             assert_eq!(report.dsh_sessions, 2);
             assert_eq!(report.last_7d.dsh.total_tokens, 200);
+        }
+    }
+
+    #[test]
+    fn balance_generic_failure_preserves_only_safe_diagnostics_for_either_exit_code() {
+        let mut evidence = AuthEvidence::default();
+        for code in [0, 1] {
+            // 步骤1：插件只报告通用失败时，命令行诊断仍可区分代理与超时。
+            for (diagnostic, expected) in [
+                ("HTTP 407", ReadFailure::ProxyAuthentication),
+                ("timed out", ReadFailure::Timeout),
+            ] {
+                let err = balance_from_command(
+                    code,
+                    r#"TOKENBAR_DSH={"status":"failed"}"#,
+                    &format!("synthetic-private-detail {diagnostic}"),
+                    &mut evidence,
+                )
+                .unwrap_err();
+                // 步骤2：只交付脱敏类型，不转发原文或产生退出证据。
+                assert_eq!(ReadFailure::from_diagnostic(&err), expected);
+                assert!(!err.contains("synthetic-private-detail"));
+                assert_eq!(
+                    evidence.authentication,
+                    crate::provider_state::Authentication::Unknown
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn balance_transport_failures_are_not_sign_out() {
+        for (status, expected) in [
+            ("proxy-authentication", ReadFailure::ProxyAuthentication),
+            ("timeout", ReadFailure::Timeout),
+            ("failed", ReadFailure::Other),
+        ] {
+            // 步骤1：模拟退出码为零的插件输出，分类不能依赖原始诊断。
+            let mut evidence = AuthEvidence::default();
+            let out = format!(r#"TOKENBAR_DSH={{"status":"{status}"}}"#);
+            let err = parse_balance(&out, &mut evidence).unwrap_err();
+            // 步骤2：传输失败不能推断退出或换号。
+            assert_eq!(ReadFailure::from_diagnostic(&err), expected);
+            assert_eq!(
+                evidence.authentication,
+                crate::provider_state::Authentication::Unknown
+            );
         }
     }
 

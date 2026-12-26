@@ -74,6 +74,7 @@ pub(crate) struct AuthEvidence {
 
 impl AuthEvidence {
     pub(crate) fn signed_in(&mut self, official_email: Option<&str>) {
+        // 步骤1：先确认登录，只有合法的官方邮箱才提供可比较的账号范围。
         self.authentication = Authentication::SignedIn;
         self.scope = official_email
             .map(str::trim)
@@ -85,9 +86,29 @@ impl AuthEvidence {
                 })
             })
             .map(|value| {
+                // 步骤2：统一大小写后仅保留摘要，供后续比较，不下发原始邮箱。
                 let digest = Sha256::digest(value.to_ascii_lowercase().as_bytes());
                 AccountScope(digest.into())
             });
+    }
+
+    pub(crate) fn complete_from_reading(&mut self, provider: &str, snapshot: &QuotaSnapshot) {
+        // 步骤1：明确证据优先；缓存与离线读数均不能补充本次登录状态。
+        let caps = ProviderCapabilities::for_provider(provider);
+        if self.authentication != Authentication::Unknown
+            || snapshot.cached
+            || !caps.has_live_reading()
+        {
+            return;
+        }
+        // 步骤2：仅用官方实时计费类型推断会话，不从展示名称、套餐或余额猜测账号范围。
+        match BillingKind::from_snapshot(caps, Some(snapshot)) {
+            BillingKind::Percentage | BillingKind::Balance | BillingKind::NoPersonalQuota => {
+                self.signed_in(None)
+            }
+            BillingKind::ApiKey => self.not_required(),
+            _ => {}
+        }
     }
 
     pub(crate) fn signed_out(&mut self) {
@@ -159,8 +180,17 @@ impl ReadStatus {
     pub(crate) fn for_reading(
         snapshot: Option<&QuotaSnapshot>,
         failed: bool,
-        available: bool,
+        availability: Availability,
     ) -> Self {
+        // 步骤1：仅本地日志允许离线读数，但不能证明实时额度或余额依然可用。
+        let available = match availability {
+            Availability::CliDetected | Availability::DesktopDetected => true,
+            Availability::LocalUsageOnly => {
+                snapshot.is_some_and(|snap| snap.balance.is_none() && snap.groups.is_empty())
+            }
+            _ => false,
+        };
+        // 步骤2：统一窗口、托盘与提醒的可信度判断，不把历史读数当成新观测。
         match snapshot {
             Some(snap) if snap.cached || failed || !available => Self::Stale,
             Some(_) => Self::Fresh,
@@ -184,6 +214,7 @@ impl ReadFailure {
         [
             "/code",
             "/status",
+            "/statusCode",
             "/data/code",
             "/data/status",
             "/data/statusCode",

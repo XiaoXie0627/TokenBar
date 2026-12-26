@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -919,6 +920,7 @@ function installMockTauriInitScript(mockOptions = {}) {
         : localReading && detected ? "signed_out" : detected && entry.snapshot ? "signed_in" : "unknown",
       identity: "unknown",
       scope_epoch: 0,
+      reading_id: 1,
       billing: localReading ? "local_usage" : entry.snapshot?.balance ? "balance"
         : entry.snapshot?.groups?.length ? "percentage" : "unknown",
       failure: entry.last_error ? (detected ? "other" : "cli_unavailable") : null,
@@ -1277,6 +1279,30 @@ function installMockTauriInitScript(mockOptions = {}) {
     },
   };
 }
+
+describe("DSH balance transport", () => {
+  it("publishes only the transport category when the official service throws", () => {
+    // 步骤1：子进程运行一次性插件，使用合成异常替代官方服务，不读取账号或联网。
+    for (const [error, status] of [
+      [{ statusCode: 407 }, "proxy-authentication"],
+      [{ cause: { response: { statusCode: "407" } } }, "proxy-authentication"],
+      [{ cause: { code: "UND_ERR_CONNECT_TIMEOUT" } }, "timeout"],
+      [{ response: { status: 407 }, code: "ETIMEDOUT" }, "proxy-authentication"],
+      [{ code: "ETIMEDOUT" }, "timeout"],
+      [{ message: "request timed out" }, "timeout"],
+      [{}, "failed"],
+    ]) {
+      const out = execFileSync(process.execPath, ["--input-type=module", "-e", `
+        import { apply } from "./dsh_balance.mjs";
+        await apply({ deepseekAccount: { getBalance: async () => {
+          throw ${JSON.stringify({ message: "synthetic private detail", ...error })};
+        } } });
+      `], { cwd: path.resolve(HERE, "../../src-tauri/src"), encoding: "utf8" });
+      // 步骤2：即使进程正常退出，也只允许输出枚举，不透传异常正文。
+      assert.equal(out.trim(), `TOKENBAR_DSH={"status":"${status}"}`);
+    }
+  });
+});
 
 describe("TokenBar UI Headless Chromium E2E", () => {
   let server;
@@ -2244,13 +2270,72 @@ describe("TokenBar UI Headless Chromium E2E", () => {
     }
   });
 
+  it("starts the first frame of a new account at its own quota", async () => {
+    const { context, page } = await openPage("index.html", undefined, { activeProvider: "codex" });
+    try {
+      // 步骤1：正常动画模式下让账号 A 稳定在 64%，不经过退出或空状态。
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+        snapshot: { provider: "codex", groups: [{ name: "Codex", models: [], weekly: { remaining_percent: 64 } }] },
+      }));
+      await page.waitForFunction(() => document.querySelector(".gauge-num")?.textContent === "64.0%", null, { timeout: 3000 });
+      // 步骤2：在同一任务中读取 B 的首帧数字和刻度，避免等待动画结束后掩盖旧值泄漏。
+      const frame = await page.evaluate(() => {
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+          scope_epoch: 1, identity: "changed", reading_id: 2,
+          snapshot: { provider: "codex", groups: [{ name: "Codex", models: [], weekly: { remaining_percent: 90 } }] },
+        });
+        return [document.querySelector(".gauge-num").textContent, document.querySelectorAll(".gauge-tick-live.is-active").length];
+      });
+      assert.deepEqual(frame, ["90.0%", 23]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("rejects same-account late alerts after a timeout and a later fresh reading", async () => {
+    const { context, page } = await openPage("index.html", undefined, { activeProvider: "codex" });
+    try {
+      // 步骤1：首条真实提醒已显示，另一条还在错峰计时中。
+      await page.clock.install();
+      const payload = { is_test: false, items: [{
+        provider: "codex", scope_epoch: 0, reading_id: 1, severity: "warning", window: "weekly",
+        remaining_percent: 8, threshold_percent: 10,
+      }] };
+      const low = page.locator("#toast-stack .toast-pct-pill");
+      await page.evaluate((payload) => {
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { reading_id: 1 });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", payload);
+      }, payload);
+      await page.clock.runFor(100);
+      assert.equal(await low.count(), 1);
+      // 步骤2：账号不变但读数超时，已显示、排队和迟到的提醒都不得留下。
+      await page.evaluate((payload) => {
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", payload);
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { read_status: "stale", failure: "timeout" });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", payload);
+      }, payload);
+      await page.clock.runFor(100);
+      assert.equal(await low.count(), 0);
+      // 步骤3：可信读数恢复后，前一次读取产生的迟到事件仍不能复活。
+      await page.evaluate((payload) => {
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { read_status: "fresh", failure: null, reading_id: 3 });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", payload);
+      }, payload);
+      await page.clock.runFor(100);
+      assert.equal(await low.count(), 0);
+    } finally {
+      await context.close();
+    }
+  });
+
   it("revokes visible and late main-window alerts on logout or account change", async () => {
     const { context, page } = await openPage("index.html", undefined, { activeProvider: "codex" });
     try {
       // 步骤1：先验证 8% 已进主窗，同时保留另一个来源和手动测试的独立提醒。
       await page.clock.install();
       const item = {
-        provider: "codex", scope_epoch: 0, severity: "warning", window: "weekly",
+        provider: "codex", scope_epoch: 0, reading_id: 1, severity: "warning", window: "weekly",
         remaining_percent: 8, threshold_percent: 10,
       };
       const low = page.locator("#toast-stack .toast-pct-pill", { hasText: /^8(?:\.0)?%$/ });

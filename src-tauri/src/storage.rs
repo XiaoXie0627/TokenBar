@@ -433,6 +433,16 @@ fn token_cache_path_for(provider_filter: &str) -> PathBuf {
 }
 
 pub(crate) fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_atomic_bytes_with_trash(path, bytes, |file| {
+        trash::delete(file).map_err(|error| error.to_string())
+    })
+}
+
+fn write_atomic_bytes_with_trash(
+    path: &Path,
+    bytes: &[u8],
+    move_to_trash: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed to create config dir: {e}"))?;
     }
@@ -458,7 +468,7 @@ pub(crate) fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String
         .map_err(|err| format!("Failed to write temp file: {err}"))
         .and_then(|()| commit_staged_file(&tmp, path));
     // 步骤3：只将本次独占创建的失败副本移到系统回收站；不可用时保留并报告，绝不硬删。
-    committed.map_err(|error| match trash::delete(&tmp) {
+    committed.map_err(|error| match move_to_trash(&tmp) {
         Ok(()) => error,
         Err(trash_error) => format!("{error}; failed to move temp file to Trash: {trash_error}"),
     })
@@ -778,17 +788,46 @@ mod tests {
     #[test]
     fn failed_atomic_settings_and_cache_writes_do_not_accumulate_staging_files() {
         let dir = crate::workspace_test_dir("tokenbar-atomic-write-");
+        let trash = dir.join("synthetic-trash");
+        fs::create_dir(&trash).unwrap();
         for name in ["settings.json", "token-index.bin"] {
             // 步骤1：以同名目录阻止原子提交，确定失败发生在写完暂存文件之后。
             let target = dir.join(name);
             fs::create_dir(&target).unwrap();
             for contents in [b"first".as_slice(), b"second".as_slice()] {
-                let err = write_atomic_bytes(&target, contents).unwrap_err();
+                // 步骤2：在同一工作区模拟移入回收站，保留原名和完整内容，不依赖桌面服务。
+                let err = write_atomic_bytes_with_trash(&target, contents, |file| {
+                    let saved = trash.join(file.file_name().unwrap());
+                    fs::rename(file, &saved).unwrap();
+                    assert_eq!(fs::read(saved).unwrap(), contents);
+                    Ok(())
+                })
+                .unwrap_err();
                 assert!(err.starts_with("Failed to commit file:"), "{err}");
             }
         }
-        // 步骤2：同一目录只能留下两个原始目标，不能积累失败的暂存副本。
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        // 步骤3：四个独立副本已移走，原目录只有两个目标和模拟回收站。
+        assert_eq!(fs::read_dir(&trash).unwrap().count(), 4);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn failed_atomic_write_retains_staging_file_if_trash_is_unavailable() {
+        // 步骤1：提交和回收都失败，模拟没有桌面回收站的 CI 环境。
+        let dir = crate::workspace_test_dir("tokenbar-no-trash-");
+        let target = dir.join("settings.json");
+        fs::create_dir(&target).unwrap();
+        let mut retained = None;
+        let error = write_atomic_bytes_with_trash(&target, b"synthetic", |file| {
+            retained = Some(file.to_owned());
+            Err("synthetic refusal".into())
+        })
+        .unwrap_err();
+        // 步骤2：同时报告两个原因，暂存副本仍在原位且原始目标没有被改写。
+        assert!(error.starts_with("Failed to commit file:"));
+        assert!(error.contains("failed to move temp file to Trash: synthetic refusal"));
+        assert_eq!(fs::read(retained.unwrap()).unwrap(), b"synthetic");
+        assert!(target.is_dir());
     }
 
     #[test]

@@ -1495,8 +1495,13 @@ mod tests {
     #[test]
     fn structured_proxy_authentication_is_not_a_missing_grok_session() {
         // 步骤1：同时覆盖数值和字符串状态码，均优先于退出提示。
-        for code in [json!(407), json!("407")] {
-            let proxy = json!({"error": {"code": code, "message": "Authentication required"}});
+        for (field, code) in ["code", "status", "statusCode"]
+            .into_iter()
+            .flat_map(|field| [json!(407), json!("407")].map(|code| (field, code)))
+        {
+            let mut proxy =
+                json!({"error": {"code": -32000, "message": "Authentication required"}});
+            proxy["error"][field] = code;
             let diagnostic = parse_grok_rpc_error_message(&proxy).unwrap();
             assert_eq!(
                 ReadFailure::from_diagnostic(&diagnostic),

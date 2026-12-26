@@ -1595,6 +1595,7 @@
     lastPoolsRenderKey: "",
     lastLeaderRenderKey: "",
     lastGaugePct: null,
+    lastGaugeScope: null,
     gaugeAnimFrame: null,
     gaugeTickFrame: null,
     prevGaugeThumbRect: null,
@@ -3527,6 +3528,7 @@
   }
 
   function renderGaugeCard(view) {
+    // 步骤1：取消上一轮数字与刻度动画，避免旧回调修改新账号的节点。
     if (state.gaugeAnimFrame) {
       cancelAnimationFrame(state.gaugeAnimFrame);
       state.gaugeAnimFrame = null;
@@ -3798,7 +3800,9 @@
     const pct = win ? clampPct(win.remaining_percent) : 0;
     const resetText = formatWindowResetText(win);
 
-    const prevPct = state.lastGaugePct;
+    // 步骤2：只有同一提供方、同一账号代际可继承动画起点；换号首帧直接使用新值。
+    const scope = `${activePid}:${pState.scope_epoch}`;
+    const prevPct = scope === state.lastGaugeScope ? state.lastGaugePct : null;
     const shouldAnimateGauge =
       prevPct != null && Math.abs(pct - prevPct) >= 0.05 && !prefersReducedMotion();
 
@@ -3893,6 +3897,8 @@
         });
       });
     }
+    // 步骤3：数字和刻度已以同一范围渲染，保存本次起点供下次同账号刷新使用。
+    state.lastGaugeScope = scope;
     state.lastGaugePct = pct;
 
     card.querySelectorAll(".gauge-toggle-btn").forEach((btn) => {
@@ -5465,7 +5471,7 @@
       showNotFoundFeedback,
       pState?.detected_path || "",
       pState?.last_error || "",
-      pState?.availability, pState?.authentication, pState?.read_status, pState?.billing,
+      pState?.availability, pState?.authentication, pState?.read_status, pState?.billing, pState?.scope_epoch,
       snap?.plan || "",
       snap?.balance,
       snap?.fetched_at || "",
@@ -6779,15 +6785,15 @@
     }, 190);
   }
 
-  function isRevokedQuotaAlert(provider, epoch) {
-    const currentEpoch = state.view?.providers?.[provider]?.scope_epoch;
-    return Number.isSafeInteger(epoch) && Number.isSafeInteger(currentEpoch) && epoch < currentEpoch;
+  function isRevokedQuotaAlert(provider, epoch, readingId) {
+    const current = state.view?.providers?.[provider];
+    return current?.read_status !== "fresh" || current.scope_epoch !== epoch || current.reading_id !== readingId;
   }
 
   function revokeQuotaToasts() {
-    // 步骤1：视图确认了新账号代际后，立即撤下已经显示的旧提醒，不保留退场动画。
+    // 步骤1：视图标旧或确认了新读数后，立即撤下已经显示的旧提醒，不保留退场动画。
     for (const el of $("toast-stack")?.querySelectorAll("[data-quota-scope-epoch]") || []) {
-      if (isRevokedQuotaAlert(el.dataset.quotaProvider, Number(el.dataset.quotaScopeEpoch))) {
+      if (isRevokedQuotaAlert(el.dataset.quotaProvider, Number(el.dataset.quotaScopeEpoch), Number(el.dataset.quotaReadingId))) {
         clearTimeout(el._dismissTimer);
         el.remove();
       }
@@ -6797,7 +6803,7 @@
   function pushQuotaToast(item, isTest) {
     const stack = $("toast-stack");
     // 步骤1：动画错峰或跨 IPC 迟到的提醒，真正进栈前再核对代际。
-    if (!stack || !item || (!isTest && isRevokedQuotaAlert(item.provider, item.scope_epoch))) return;
+    if (!stack || !item || (!isTest && isRevokedQuotaAlert(item.provider, item.scope_epoch, item.reading_id))) return;
 
     while (stack.children.length >= MAX_VISIBLE_TOASTS) {
       dismissToast(stack.firstElementChild);
@@ -6835,6 +6841,7 @@
     if (!isTest && Number.isSafeInteger(item.scope_epoch)) {
       el.dataset.quotaProvider = item.provider;
       el.dataset.quotaScopeEpoch = String(item.scope_epoch);
+      el.dataset.quotaReadingId = String(item.reading_id);
     }
     el.setAttribute("role", "status");
     el.style.setProperty("--toast-duration", `${TOAST_DURATION_MS}ms`);
@@ -7198,7 +7205,7 @@
       !!pState?.refreshing,
       pState?.detected_path || "",
       pState?.last_error || "",
-      pState?.availability, pState?.authentication, pState?.read_status, pState?.billing,
+      pState?.availability, pState?.authentication, pState?.read_status, pState?.billing, pState?.scope_epoch,
       pState?.snapshot?.balance,
       pState?.snapshot?.fetched_at || "",
       pState?.snapshot?.plan || "",
