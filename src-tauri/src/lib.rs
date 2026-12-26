@@ -18,6 +18,7 @@ mod linux_tray;
 mod macos_window;
 mod minimax_quota;
 mod node_cli;
+mod provider_state;
 mod pty_quota;
 mod qoder_quota;
 mod refresh_policy;
@@ -39,6 +40,10 @@ use hover_preview::{
     format_cache_hit_percent, HoverAction, HoverOtherProvider, HoverWindowMetric,
     TrayHoverController, TrayHoverPreviewPayload, HOVER_CARD_WIDTH, TRAY_HOVER_HIDE_GRACE_MS,
     TRAY_HOVER_SHOW_DELAY_MS,
+};
+use provider_state::{
+    AuthEvidence, Authentication, Availability, BillingKind, IdentityEvidence,
+    ObservedAuthentication, ProviderCapabilities, ReadFailure, ReadStatus,
 };
 use pty_quota::QuotaSnapshot;
 use refresh_policy::{
@@ -91,6 +96,13 @@ pub struct ProviderQuotaState {
     pub last_error: Option<String>,
     pub cooldown_remaining_secs: Option<u64>,
     pub detected_path: Option<String>,
+    pub capabilities: ProviderCapabilities,
+    pub availability: Availability,
+    pub authentication: Authentication,
+    pub identity: IdentityEvidence,
+    pub read_status: ReadStatus,
+    pub failure: Option<ReadFailure>,
+    pub billing: BillingKind,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -111,7 +123,7 @@ pub struct AppStateSnapshot {
     pub tray_available: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ProviderRuntimeState {
     snapshot: Option<QuotaSnapshot>,
     refreshing: bool,
@@ -120,6 +132,8 @@ struct ProviderRuntimeState {
     last_live_fetch: Option<Instant>,
     last_live_fetch_utc: Option<DateTime<Utc>>,
     last_attempt_utc: Option<DateTime<Utc>>,
+    observed_auth: ObservedAuthentication,
+    read_failure: Option<ReadFailure>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -138,11 +152,7 @@ struct AutoSweepTracker {
 /// so their success must never mask network outages or advance/reset error backoff for
 /// networked CLIs during an automatic sweep.
 fn is_networked_provider(provider_id: &str) -> bool {
-    !matches!(
-        provider_id,
-        PROVIDER_CODEBUDDY | PROVIDER_QODER | PROVIDER_TRAE | PROVIDER_COMMANDCODE
-            | PROVIDER_WORKBUDDY | PROVIDER_DOUBAOWORK
-    )
+    ProviderCapabilities::for_provider(provider_id).has_live_reading()
 }
 
 /// Finalizes an automatic multi-provider sweep and updates `idle_streak` / `failure_streak`.
@@ -509,23 +519,107 @@ fn has_local_provider_logs(provider: &str) -> bool {
     }
 }
 
-fn is_provider_refreshable_with(
-    binary_detected: bool,
-    has_custom_path: bool,
-    has_local_logs: bool,
-) -> bool {
-    binary_detected || (!has_custom_path && has_local_logs)
+fn provider_availability(
+    caps: ProviderCapabilities,
+    detected_path: Option<&str>,
+    custom_path: bool,
+    has_local_logs: impl FnOnce() -> bool,
+) -> Availability {
+    if !caps.official_cli {
+        if detected_path.is_some() {
+            Availability::DesktopDetected
+        } else {
+            Availability::DesktopMissing
+        }
+    } else if detected_path.is_some() {
+        Availability::CliDetected
+    } else if custom_path {
+        Availability::CustomPathInvalid
+    } else if has_local_logs() {
+        Availability::LocalUsageOnly
+    } else {
+        Availability::CliMissing
+    }
 }
 
-/// Returns true when a provider can produce a live or local-log snapshot: either its CLI binary
-/// is detected, or it is a local-log-capable provider with no explicit custom path override and
-/// existing session logs on disk.
+/// Returns true when the same local availability exposed to the UI permits a probe.
 fn is_provider_refreshable(provider: &str, settings: &AppSettings) -> bool {
-    is_provider_refreshable_with(
-        detect_provider_path(provider, settings).is_some(),
-        has_custom_provider_path(provider, settings),
-        has_local_provider_logs(provider),
+    matches!(
+        provider_availability(
+            ProviderCapabilities::for_provider(provider),
+            detect_provider_path(provider, settings).as_deref(),
+            has_custom_provider_path(provider, settings),
+            || has_local_provider_logs(provider),
+        ),
+        Availability::CliDetected | Availability::LocalUsageOnly | Availability::DesktopDetected
     )
+}
+
+impl ProviderRuntimeState {
+    fn observe_probe(&mut self, result: &Result<QuotaSnapshot, String>, evidence: AuthEvidence) {
+        self.observed_auth.observe(evidence);
+        self.read_failure = result
+            .as_ref()
+            .err()
+            .map(|err| ReadFailure::from_diagnostic(err));
+    }
+
+    fn publish(
+        self,
+        provider: &str,
+        availability: Availability,
+        detected_path: Option<String>,
+        now: Instant,
+    ) -> ProviderQuotaState {
+        // 步骤1：能力和本机探测独立于认证；只发布认证状态，不泄露内部账号范围。
+        let capabilities = ProviderCapabilities::for_provider(provider);
+        let authentication = if capabilities.has_live_reading() {
+            self.observed_auth.authentication
+        } else {
+            Authentication::NotApplicable
+        };
+        let unavailable = matches!(
+            availability,
+            Availability::CliMissing
+                | Availability::CustomPathInvalid
+                | Availability::DesktopMissing
+        );
+        let failure = self
+            .read_failure
+            .or_else(|| self.last_error.as_deref().map(ReadFailure::from_diagnostic))
+            .map(|failure| {
+                if unavailable && failure == ReadFailure::Other {
+                    ReadFailure::CliUnavailable
+                } else {
+                    failure
+                }
+            });
+        // 步骤2：从真实快照判定计费和读数新鲜度；零额度与缺失快照各自独立。
+        let read_status = match self.snapshot.as_ref() {
+            Some(snap) if snap.cached || failure.is_some() || unavailable => ReadStatus::Stale,
+            Some(_) => ReadStatus::Fresh,
+            None if failure.is_some() => ReadStatus::Failed,
+            None => ReadStatus::Unobserved,
+        };
+        ProviderQuotaState {
+            provider: provider.into(),
+            billing: BillingKind::from_snapshot(capabilities, self.snapshot.as_ref()),
+            snapshot: self.snapshot,
+            refreshing: self.refreshing,
+            last_error: self.last_error,
+            cooldown_remaining_secs: self
+                .cooldown_until
+                .and_then(|until| until.checked_duration_since(now))
+                .map(|d| d.as_secs().max(1)),
+            detected_path,
+            capabilities,
+            availability,
+            authentication,
+            identity: self.observed_auth.identity,
+            read_status,
+            failure,
+        }
+    }
 }
 
 /// Keep the core three visible on first launch, then add installed CLIs and local desktop logs.
@@ -604,42 +698,22 @@ impl AppStateHandle {
     }
 
     fn view(&self) -> AppStateSnapshot {
-        // Clone state and drop mutex BEFORE scanning PATH on disk.
+        // 步骤1：锁内克隆运行时状态，释放锁后再探测路径，避免阻塞刷新。
         let now = Instant::now();
         let (
             settings,
             resolved_theme,
-            raw_providers,
+            mut raw_providers,
             next_refresh_at,
             refresh_gradient_level,
             launch_at_login,
             tray_available,
         ) = {
             let guard = self.inner.0.lock().unwrap();
-            let mut cloned = BTreeMap::new();
-            for &id in ALL_PROVIDERS {
-                if let Some(st) = guard.providers.get(id) {
-                    let cooldown_remaining_secs = st
-                        .cooldown_until
-                        .and_then(|until| until.checked_duration_since(now))
-                        .map(|d| d.as_secs().max(1));
-                    cloned.insert(
-                        id.to_string(),
-                        (
-                            st.snapshot.clone(),
-                            st.refreshing,
-                            st.last_error.clone(),
-                            cooldown_remaining_secs,
-                        ),
-                    );
-                } else {
-                    cloned.insert(id.to_string(), (None, false, None, None));
-                }
-            }
             (
                 guard.settings.clone(),
                 guard.effective_theme(),
-                cloned,
+                guard.providers.clone(),
                 guard.next_refresh_utc.map(|dt| dt.to_rfc3339()),
                 guard.refresh_gradient_level,
                 guard.launch_at_login,
@@ -651,52 +725,38 @@ impl AppStateHandle {
             resolve_language(&settings.language, detect_system_language()).to_string();
         let active_provider = storage::normalize_provider(&settings.active_provider).to_string();
 
+        // 步骤2：按提供方发布探测结果与结构化读取状态；兼容旧的顶层选中项。
         let mut providers = BTreeMap::new();
         for &id in ALL_PROVIDERS {
-            let (snapshot, refreshing, last_error, cooldown_remaining_secs) = raw_providers
-                .get(id)
-                .cloned()
-                .unwrap_or((None, false, None, None));
             let detected_path = detect_provider_path(id, &settings);
+            let availability = provider_availability(
+                ProviderCapabilities::for_provider(id),
+                detected_path.as_deref(),
+                has_custom_provider_path(id, &settings),
+                || has_local_provider_logs(id),
+            );
+            let runtime = raw_providers.remove(id).unwrap_or_default();
             providers.insert(
                 id.to_string(),
-                ProviderQuotaState {
-                    provider: id.to_string(),
-                    snapshot,
-                    refreshing,
-                    last_error,
-                    cooldown_remaining_secs,
-                    detected_path,
-                },
+                runtime.publish(id, availability, detected_path, now),
             );
         }
-
-        let active = providers
-            .get(&active_provider)
-            .cloned()
-            .unwrap_or(ProviderQuotaState {
-                provider: active_provider.clone(),
-                snapshot: None,
-                refreshing: false,
-                last_error: None,
-                cooldown_remaining_secs: None,
-                detected_path: None,
-            });
+        let active = &providers[&active_provider];
         let agy_detected_path = providers
             .get(PROVIDER_ANTIGRAVITY)
             .and_then(|p| p.detected_path.clone());
 
         AppStateSnapshot {
             active_provider,
-            providers,
-            snapshot: active.snapshot,
+            snapshot: active.snapshot.clone(),
             settings,
             resolved_language,
             resolved_theme,
             refreshing: active.refreshing,
-            last_error: active.last_error,
+            last_error: active.last_error.clone(),
             cooldown_remaining_secs: active.cooldown_remaining_secs,
             agy_detected_path,
+            providers,
             next_refresh_at,
             refresh_gradient_level,
             launch_at_login,
@@ -2330,13 +2390,14 @@ fn fetch_provider_quota_once(
     provider_id: &str,
     custom_path: Option<&str>,
     timeout: Duration,
-) -> Result<QuotaSnapshot, String> {
-    match provider_id {
-        PROVIDER_CODEX => codex_quota::fetch_live_quota(custom_path, timeout),
-        PROVIDER_CLAUDE => claude_quota::fetch_live_quota(custom_path, timeout),
-        PROVIDER_GROK => grok_quota::fetch_grok_quota(custom_path, timeout),
-        PROVIDER_KIMI => kimi_quota::fetch_kimi_quota(custom_path, timeout),
-        PROVIDER_MINIMAX => minimax_quota::fetch_minimax_quota(custom_path, timeout),
+) -> (Result<QuotaSnapshot, String>, AuthEvidence) {
+    let mut evidence = AuthEvidence::default();
+    let result = match provider_id {
+        PROVIDER_CODEX => codex_quota::fetch_live_quota(custom_path, timeout, &mut evidence),
+        PROVIDER_CLAUDE => claude_quota::fetch_live_quota(custom_path, timeout, &mut evidence),
+        PROVIDER_GROK => grok_quota::fetch_grok_quota(custom_path, timeout, &mut evidence),
+        PROVIDER_KIMI => kimi_quota::fetch_kimi_quota(custom_path, timeout, &mut evidence),
+        PROVIDER_MINIMAX => minimax_quota::fetch_minimax_quota(custom_path, timeout, &mut evidence),
         PROVIDER_CODEBUDDY => codebuddy_quota::fetch_codebuddy_quota(custom_path, timeout),
         PROVIDER_QODER => qoder_quota::fetch_qoder_quota(custom_path, timeout),
         PROVIDER_TRAE => trae_quota::fetch_trae_quota(custom_path, timeout),
@@ -2344,9 +2405,24 @@ fn fetch_provider_quota_once(
         PROVIDER_WORKBUDDY | PROVIDER_DOUBAOWORK => {
             desktop_usage::Roots::from_env().snapshot(provider_id)
         }
-        PROVIDER_DSH => dsh_quota::fetch_dsh_quota(custom_path, timeout),
-        _ => pty_quota::fetch_live_quota(custom_path, timeout),
+        PROVIDER_DSH => dsh_quota::fetch_dsh_quota(custom_path, timeout, &mut evidence),
+        _ => pty_quota::fetch_live_quota(custom_path, timeout, &mut evidence),
+    };
+    if evidence.authentication == Authentication::Unknown && is_networked_provider(provider_id) {
+        if let Ok(snapshot) = result.as_ref() {
+            match BillingKind::from_snapshot(
+                ProviderCapabilities::for_provider(provider_id),
+                Some(snapshot),
+            ) {
+                BillingKind::Percentage | BillingKind::Balance | BillingKind::NoPersonalQuota => {
+                    evidence.signed_in(None)
+                }
+                BillingKind::ApiKey => evidence.not_required(),
+                _ => {}
+            }
+        }
     }
+    (result, evidence)
 }
 
 fn provider_custom_path<'a>(settings: &'a AppSettings, provider_id: &str) -> Option<&'a str> {
@@ -2495,33 +2571,44 @@ fn trigger_refresh_provider(
         let mut reset_guard =
             RefreshingResetGuard::new(app.clone(), state.clone(), provider_id, sweep_id);
         let timeout = Duration::from_secs(QUERY_TIMEOUT_SECS);
-        let res = if is_networked_provider(provider_id) {
+        // 步骤1：读取官方 CLI；网络重试不吞掉独立认证证据，也不把代理错误当退出。
+        let (res, evidence) = if is_networked_provider(provider_id) {
             let initial_plan = cli_proxy::resolve_cli_proxy_plan();
             let first = cli_proxy::with_proxy_plan_override(initial_plan.clone(), || {
                 fetch_provider_quota_once(provider_id, custom_path.as_deref(), timeout)
             });
-            match first {
-                Ok(snap) => Ok(snap),
-                Err(first_err) if cli_proxy::looks_like_transient_network_error(&first_err) => {
+            if let Err(first_err) = &first.0 {
+                if cli_proxy::looks_like_transient_network_error(first_err) {
                     if let Some(fallback_plan) =
                         cli_proxy::fallback_proxy_plan_after_error(&initial_plan)
                     {
-                        let retry_timeout = timeout.min(Duration::from_secs(18));
-                        match cli_proxy::with_proxy_plan_override(fallback_plan, || {
+                        let mut retry = cli_proxy::with_proxy_plan_override(fallback_plan, || {
                             fetch_provider_quota_once(
                                 provider_id,
                                 custom_path.as_deref(),
-                                retry_timeout,
+                                timeout.min(Duration::from_secs(18)),
                             )
-                        }) {
-                            Ok(snap) => Ok(snap),
-                            Err(_) => Err(first_err),
+                        });
+                        if retry.0.is_ok() || retry.1.authentication != Authentication::Unknown {
+                            if retry.1.authentication == Authentication::Unknown
+                                || (retry.1.authentication == Authentication::SignedIn
+                                    && retry.1.scope.is_none()
+                                    && first.1.scope.is_some())
+                            {
+                                retry.1 = first.1;
+                            }
+                            retry
+                        } else {
+                            first
                         }
                     } else {
-                        Err(first_err)
+                        first
                     }
+                } else {
+                    first
                 }
-                Err(err) => Err(err),
+            } else {
+                first
             }
         } else {
             fetch_provider_quota_once(provider_id, custom_path.as_deref(), timeout)
@@ -2545,6 +2632,13 @@ fn trigger_refresh_provider(
                 && guard.auto_sweep.active
                 && Some(guard.auto_sweep.sweep_id) == sweep_id;
 
+            // 步骤2：先登记认证观察，再独立发布读取结果；后续持久隔离可在这里消费证据。
+            let signed_out = evidence.authentication == Authentication::SignedOut;
+            guard
+                .providers
+                .entry(provider_id.to_string())
+                .or_default()
+                .observe_probe(&res, evidence);
             let payload = match res {
                 Ok(mut snapshot) => {
                     snapshot.provider = provider_id.to_string();
@@ -2618,13 +2712,8 @@ fn trigger_refresh_provider(
                 }
                 Err(err) => {
                     let transient_err = cli_proxy::looks_like_transient_network_error(&err);
-                    let is_agy_signed_out = provider_id == PROVIDER_ANTIGRAVITY
-                        && !transient_err
-                        && err.to_ascii_lowercase().contains("not signed in");
-                    let entry = guard
-                        .providers
-                        .entry(provider_id.to_string())
-                        .or_default();
+                    let is_agy_signed_out = provider_id == PROVIDER_ANTIGRAVITY && signed_out;
+                    let entry = guard.providers.entry(provider_id.to_string()).or_default();
                     entry.refreshing = false;
                     entry.cooldown_until = None;
                     if is_agy_signed_out {
@@ -2666,7 +2755,7 @@ fn trigger_refresh_provider(
             (payload, !any_still_refreshing)
         };
 
-        // Persist cache outside `state.inner.0` mutex so disk I/O never stalls UI/window events.
+        // 步骤3：锁外维持现有缓存和通知路径，再广播新状态；持久失效留给后续票。
         if let Some(snapshot) = snapshot_to_persist {
             storage::save_cached_snapshot_for(provider_id, &snapshot);
         }
@@ -4066,6 +4155,9 @@ async fn update_settings(
                         // Allow immediate manual refresh and clear stale path errors after changing a custom binary path.
                         entry.last_live_fetch = None;
                         entry.last_error = None;
+                        entry.read_failure = None;
+                        entry.observed_auth.authentication = Authentication::Unknown;
+                        entry.observed_auth.identity = IdentityEvidence::Unknown;
                         if !is_networked_provider(provider_id) {
                             entry.snapshot = None;
                         }
@@ -4986,6 +5078,7 @@ pub fn run() {
                 last_live_fetch: None,
                 last_live_fetch_utc: cached_utc,
                 last_attempt_utc: None,
+                ..Default::default()
             },
         );
     }
@@ -5998,6 +6091,22 @@ mod tests {
         let snap_json = serde_json::to_value(&snap_light).expect("serialize AppStateSnapshot");
         assert_eq!(snap_json["resolved_theme"], "light");
         assert_eq!(snap_json["settings"]["theme"], "light");
+        assert_eq!(
+            snap_json["providers"].as_object().unwrap().len(),
+            ALL_PROVIDERS.len()
+        );
+        assert_eq!(
+            snap_json["providers"][PROVIDER_CODEX]["capabilities"]["percentage_quota"],
+            true
+        );
+        assert_eq!(
+            snap_json["providers"][PROVIDER_DSH]["capabilities"]["account_balance"],
+            true
+        );
+        assert_eq!(
+            snap_json["providers"][PROVIDER_WORKBUDDY]["authentication"],
+            "not_applicable"
+        );
 
         // QuotaAlertPayload preserves theme & resolved_theme
         let alert = QuotaAlertPayload {
@@ -6238,21 +6347,232 @@ mod tests {
 
     #[test]
     fn provider_refreshable_supports_local_log_only_fallback_unless_custom_path_overrides() {
-        // Binary detected -> always refreshable.
-        assert!(is_provider_refreshable_with(true, false, false));
-        assert!(is_provider_refreshable_with(true, true, false));
-        // No binary, no custom override, local logs exist -> refreshable (Local Token Mode).
-        assert!(is_provider_refreshable_with(false, false, true));
-        // No binary, explicit custom path broken -> NOT silently masked by local logs.
-        assert!(!is_provider_refreshable_with(false, true, true));
-        // Neither binary nor local logs -> not refreshable.
-        assert!(!is_provider_refreshable_with(false, false, false));
+        use Availability::*;
+        let qoder = ProviderCapabilities::for_provider(PROVIDER_QODER);
+        assert_eq!(
+            provider_availability(qoder, Some("synthetic-path"), false, || false),
+            CliDetected
+        );
+        assert_eq!(
+            provider_availability(qoder, Some("custom-synthetic-path"), true, || false),
+            CliDetected
+        );
+        assert_eq!(
+            provider_availability(qoder, None, false, || true),
+            LocalUsageOnly
+        );
+        assert_eq!(
+            provider_availability(qoder, None, true, || panic!(
+                "explicit path must not probe local fallback"
+            )),
+            CustomPathInvalid
+        );
+        assert_eq!(
+            provider_availability(qoder, None, false, || false),
+            CliMissing
+        );
+    }
 
-        let mut settings = AppSettings::default();
-        assert!(!has_custom_provider_path(PROVIDER_QODER, &settings));
-        settings.custom_qoder_path = Some("   ".to_string());
-        assert!(!has_custom_provider_path(PROVIDER_QODER, &settings));
-        settings.custom_qoder_path = Some("/custom/qodercli".to_string());
-        assert!(has_custom_provider_path(PROVIDER_QODER, &settings));
+    #[cfg(unix)]
+    fn synthetic_cli(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn official_rpc_probe_separates_explicit_exit_unknown_identity_account_change_proxy_and_timeout(
+    ) {
+        use serde_json::{json, Value};
+        let dir = tempfile::Builder::new()
+            .prefix("tokenbar-provider-rpc-")
+            .tempdir()
+            .unwrap()
+            .keep();
+        let mut runtime = ProviderRuntimeState::default();
+        let mut probe = |name: &str, account: Value, limits: Option<Value>| {
+            let quota = limits.map_or_else(
+                || "exec sleep 4".into(),
+                |limits| format!("printf '%s\\n' '{limits}'"),
+            );
+            let script = format!("for i in 1 2 3 4; do IFS= read -r request; done\nprintf '%s\\n' '{account}'\n{quota}");
+            let path = synthetic_cli(&dir, name, &script);
+            let path = path.to_str().unwrap();
+            let (result, evidence) =
+                fetch_provider_quota_once(PROVIDER_CODEX, Some(path), Duration::from_millis(300));
+            runtime.observe_probe(&result, evidence);
+            match result {
+                Ok(snapshot) => {
+                    runtime.snapshot = Some(snapshot);
+                    runtime.last_error = None;
+                }
+                Err(error) => runtime.last_error = Some(error),
+            }
+            serde_json::to_value(runtime.clone().publish(
+                PROVIDER_CODEX,
+                Availability::CliDetected,
+                Some(path.into()),
+                Instant::now(),
+            ))
+            .unwrap()
+        };
+        let account = |email: Option<&str>| json!({"id":2,"result":{"requiresOpenaiAuth":true,"account":{"type":"chatgpt","email":email,"planType":"pro"}}});
+        let zero = json!({"id":3,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300}}}});
+        let proxy = json!({"id":3,"error":{"message":"HTTP 407 Proxy Authentication Required"}});
+
+        // 步骤1：真实 JSON-RPC 入口建立可信范围并发布有效的 0%，而非空读数。
+        let fresh = probe(
+            "account-a",
+            account(Some("alpha@example.invalid")),
+            Some(zero.clone()),
+        );
+        assert_eq!(fresh["identity"], "known");
+        assert_eq!(fresh["authentication"], "signed_in");
+        assert_eq!(fresh["read_status"], "fresh");
+        assert_eq!(fresh["billing"], "percentage");
+        assert_eq!(
+            fresh["snapshot"]["groups"][0]["five_hour"]["remaining_percent"].as_f64(),
+            Some(0.0)
+        );
+        assert!(fresh["snapshot"].get("balance").is_none());
+        assert!(fresh.get("last_known_scope").is_none());
+
+        // 步骤2：无身份字段不等于换号；代理故障不清除可信范围，也不声明退出。
+        let unknown = probe("account-unknown", account(None), Some(zero));
+        assert_eq!(unknown["identity"], "unknown");
+        assert_eq!(unknown["snapshot"]["account"], Value::Null);
+        let proxied = probe("proxy", account(None), Some(proxy));
+        assert_eq!(proxied["failure"], "proxy_authentication");
+        assert_eq!(proxied["read_status"], "stale");
+        assert_eq!(proxied["authentication"], "signed_in");
+        assert_eq!(proxied["capabilities"], fresh["capabilities"]);
+
+        // 步骤3：新账号的可靠证据先于额度超时到达；明确退出与超时仍是不同观察。
+        let changed = probe(
+            "account-b-no-limits",
+            account(Some("beta@example.invalid")),
+            None,
+        );
+        assert_eq!(changed["identity"], "changed");
+        assert_eq!(changed["authentication"], "signed_in");
+        assert_eq!(changed["failure"], "timeout");
+        let exit = probe(
+            "signed-out",
+            json!({"id":2,"result":{"requiresOpenaiAuth":true,"account":null}}),
+            None,
+        );
+        assert_eq!(exit["authentication"], "signed_out");
+        assert_eq!(exit["identity"], "unknown");
+        assert_ne!(exit["failure"], "timeout");
+        let no_account_reply = probe("timeout-after-exit", serde_json::Value::Null, None);
+        assert_eq!(no_account_reply["authentication"], "signed_out");
+        assert_eq!(no_account_reply["failure"], "timeout");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn official_claude_probe_keeps_auth_status_separate_from_proxy_and_never_uses_org_as_identity()
+    {
+        let dir = tempfile::Builder::new()
+            .prefix("tokenbar-provider-claude-")
+            .tempdir()
+            .unwrap()
+            .keep();
+        let auth_responses = [
+            (
+                "proxy-only",
+                "printf '%s\\n' 'HTTP 407 Proxy Authentication Required' >&2; exit 1",
+                Authentication::Unknown,
+            ),
+            (
+                "org-only",
+                "printf '%s\\n' '{\"loggedIn\":true,\"orgName\":\"synthetic-org\"}'",
+                Authentication::SignedIn,
+            ),
+            (
+                "logged-out",
+                "printf '%s\\n' '{\"loggedIn\":false}'; exit 1",
+                Authentication::SignedOut,
+            ),
+        ];
+        for (name, auth, expected) in auth_responses {
+            let path = synthetic_cli(&dir, name, &format!(
+                "case \"$1\" in --version) printf '%s\\n' '1.4.2';; auth) {auth};; *) printf '%s\\n' 'HTTP 407 Proxy Authentication Required' >&2; exit 1;; esac"
+            ));
+            let (result, evidence) =
+                fetch_provider_quota_once(PROVIDER_CLAUDE, path.to_str(), Duration::from_secs(2));
+            assert_eq!(evidence.authentication, expected, "{name}");
+            assert!(evidence.scope.is_none(), "{name}");
+            assert_eq!(
+                ReadFailure::from_diagnostic(&result.unwrap_err())
+                    == ReadFailure::ProxyAuthentication,
+                expected != Authentication::SignedOut,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn provider_wire_keeps_balance_and_offline_billing_distinct_from_availability_and_refresh() {
+        use serde_json::{json, Value};
+        let mut balance = make_snap(PROVIDER_DSH, "unused", None, None);
+        balance.groups.clear();
+        balance.balance = Some(serde_json::from_value(json!({"recharge":[],"bonus":[]})).unwrap());
+        let published = serde_json::to_value(
+            ProviderRuntimeState {
+                snapshot: Some(balance),
+                refreshing: true,
+                ..Default::default()
+            }
+            .publish(
+                PROVIDER_DSH,
+                Availability::CliDetected,
+                Some("synthetic/dsh".into()),
+                Instant::now(),
+            ),
+        )
+        .unwrap();
+        assert_eq!(published["billing"], "balance");
+        assert_eq!(published["snapshot"]["account"], Value::Null);
+        assert_eq!(
+            published["snapshot"]["balance"],
+            json!({"recharge":[],"bonus":[]})
+        );
+        assert_eq!(published["refreshing"], true);
+        assert_eq!(published["read_status"], "fresh");
+        assert_eq!(
+            published["capabilities"],
+            json!({"percentage_quota":false,"account_balance":true,"official_cli":true,"local_usage":true})
+        );
+        let missing = serde_json::to_value(ProviderRuntimeState::default().publish(
+            PROVIDER_CODEX,
+            Availability::CliMissing,
+            None,
+            Instant::now(),
+        ))
+        .unwrap();
+        assert_eq!(missing["availability"], "cli_missing");
+        assert_eq!(missing["authentication"], "unknown");
+        assert_eq!(missing["snapshot"], Value::Null);
+        assert_eq!(missing["read_status"], "unobserved");
+        for (provider, availability) in [
+            (PROVIDER_TRAE, Availability::LocalUsageOnly),
+            (PROVIDER_WORKBUDDY, Availability::DesktopMissing),
+        ] {
+            let offline = serde_json::to_value(ProviderRuntimeState::default().publish(
+                provider,
+                availability,
+                None,
+                Instant::now(),
+            ))
+            .unwrap();
+            assert_eq!(offline["billing"], "local_usage");
+            assert_eq!(offline["authentication"], "not_applicable");
+            assert_eq!(offline["capabilities"]["local_usage"], true);
+            assert_eq!(offline["capabilities"]["percentage_quota"], false);
+        }
     }
 }

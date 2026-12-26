@@ -7,6 +7,7 @@
 //!   All authentication and networking stay 100% inside the official `grok` binary.
 //! - Token analytics is scanned purely offline from `~/.grok/{sessions,archived_sessions}/*/*/updates.jsonl`.
 
+use crate::provider_state::{AuthEvidence, ReadFailure};
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -460,7 +461,8 @@ fn parse_grok_rpc_error_message(resp: &Value) -> Option<String> {
 }
 
 fn is_transient_transport_error(lower: &str) -> bool {
-    lower.contains("transport_")
+    !matches!(ReadFailure::from_diagnostic(lower), ReadFailure::Other)
+        || lower.contains("transport_")
         || lower.contains("error sending request")
         || lower.contains("connection")
         || lower.contains("timed out")
@@ -471,6 +473,18 @@ fn is_transient_transport_error(lower: &str) -> bool {
         || lower.contains("proxy")
         || lower.contains("eof")
         || lower.contains("lock")
+}
+
+fn is_grok_session_missing(diagnostic: &str) -> bool {
+    let lower = diagnostic.to_ascii_lowercase();
+    !is_transient_transport_error(&lower)
+        && (lower == "authentication required"
+            || lower.starts_with(
+                "authentication required: authentication required to fetch billing data",
+            )
+            || lower.contains("no cached token")
+            || lower.contains("not logged in")
+            || lower.contains("run `grok login`"))
 }
 
 fn is_auth_required_error(lower: &str) -> bool {
@@ -769,6 +783,7 @@ fn build_grok_snapshot(
 pub fn fetch_grok_quota(
     custom_path: Option<&str>,
     timeout: Duration,
+    evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
     let grok_path = find_grok_binary(custom_path)?;
     let grok_str = grok_path.to_string_lossy().into_owned();
@@ -863,6 +878,7 @@ pub fn fetch_grok_quota(
 
         // Fast-path: real `grok` CLI exposes `defaultAuthMethodId == "xai.api_key"` when using XAI_API_KEY.
         if init_is_api_key_mode(&init_resp) {
+            evidence.not_required();
             return build_grok_snapshot(
                 &grok_str,
                 cli_version,
@@ -887,7 +903,11 @@ pub fn fetch_grok_quota(
         )?;
         let auth_resp = wait_for_response(&rx, 2, deadline)?;
 
-        if parse_grok_rpc_error_message(&auth_resp).is_some() {
+        // 步骤1：从 authenticate 的官方账号元数据独立记录身份，额度失败也能识别换号。
+        if let Some(err) = parse_grok_rpc_error_message(&auth_resp) {
+            if is_grok_session_missing(&err) {
+                evidence.signed_out();
+            }
             return build_grok_snapshot(
                 &grok_str,
                 cli_version,
@@ -898,12 +918,16 @@ pub fn fetch_grok_quota(
                 Utc::now(),
             );
         }
-        let auth_mode = auth_resp
-            .pointer("/result/_meta/auth_mode")
+        let auth_meta = auth_resp
+            .pointer("/result/_meta")
+            .or_else(|| auth_resp.pointer("/result/meta"));
+        let auth_mode = auth_meta
+            .and_then(|meta| meta.get("auth_mode"))
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_ascii_lowercase();
         if auth_mode.contains("api_key") || auth_mode.contains("apikey") {
+            evidence.not_required();
             return build_grok_snapshot(
                 &grok_str,
                 cli_version,
@@ -915,6 +939,14 @@ pub fn fetch_grok_quota(
             );
         }
 
+        if let Some(email) = auth_meta
+            .and_then(|meta| meta.get("email"))
+            .and_then(Value::as_str)
+        {
+            evidence.signed_in(Some(email));
+        }
+
+        // 步骤2：无账号信息且官方账单明确要求认证，才把空 authenticate 响应确认为退出。
         send_jsonrpc(
             &mut stdin,
             &json!({
@@ -925,6 +957,12 @@ pub fn fetch_grok_quota(
             }),
         )?;
         let billing_resp = wait_for_response(&rx, 3, deadline)?;
+        if evidence.scope.is_none()
+            && parse_grok_rpc_error_message(&billing_resp)
+                .is_some_and(|err| is_grok_session_missing(&err))
+        {
+            evidence.signed_out();
+        }
 
         build_grok_snapshot(
             &grok_str,
@@ -1807,7 +1845,8 @@ mod tests {
     #[test]
     #[ignore = "runs against real local `grok` CLI and `~/.grok/sessions`"]
     fn live_smoke_fetch_and_scan_grok() {
-        let snap = fetch_grok_quota(None, Duration::from_secs(15)).expect("live grok quota");
+        let snap = fetch_grok_quota(None, Duration::from_secs(15), &mut AuthEvidence::default())
+            .expect("live grok quota");
         println!("GROK LIVE SNAPSHOT: {snap:#?}");
         assert_eq!(snap.provider, "grok");
         let cutoff_date = Local::now().date_naive() - chrono::Duration::days(365);

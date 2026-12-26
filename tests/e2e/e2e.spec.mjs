@@ -291,6 +291,9 @@ function installMockTauriInitScript(mockOptions = {}) {
     if ("last_error" in cfg) {
       providers[pid].last_error = cfg.last_error;
     }
+    for (const key of ["availability", "authentication", "identity", "read_status", "failure", "billing", "snapshot"]) {
+      if (key in cfg) providers[pid][key] = cfg[key];
+    }
     if (providers[pid].snapshot && cfg.fetched_at) {
       providers[pid].snapshot.fetched_at = cfg.fetched_at;
       providers[pid].snapshot.cached = true;
@@ -899,9 +902,34 @@ function installMockTauriInitScript(mockOptions = {}) {
     return new Date(nowMs + minutes * 60_000).toISOString();
   };
 
+  const providerWireState = (entry) => {
+    // 步骤1：根据已知夹具给出与 Rust 序列化测试一致的能力、登录、可用性和计费。
+    const desktop = ["workbuddy", "doubaowork"].includes(entry.provider);
+    const percentage = ["antigravity", "codex", "claude", "grok", "kimi", "minimax"].includes(entry.provider);
+    const balance = ["dsh", "minimax"].includes(entry.provider);
+    const localReading = (!percentage && !balance) || (entry.provider === "dsh" && opts.dshSignedOut);
+    const detected = Boolean(entry.detected_path);
+    const availability = desktop ? (detected ? "desktop_detected" : "desktop_missing")
+      : detected ? "cli_detected" : "cli_missing";
+    // 步骤2：默认填充正常数据；特定用例可单独修改任一字段，验证 UI 不从文案反推状态。
+    return {
+      capabilities: { percentage_quota: percentage, account_balance: balance, local_usage: true, official_cli: !desktop },
+      availability,
+      authentication: !percentage && !balance ? "not_applicable"
+        : localReading && detected ? "signed_out" : detected && entry.snapshot ? "signed_in" : "unknown",
+      identity: "unknown",
+      billing: localReading ? "local_usage" : entry.snapshot?.balance ? "balance"
+        : entry.snapshot?.groups?.length ? "percentage" : "unknown",
+      failure: entry.last_error ? (detected ? "other" : "cli_unavailable") : null,
+      read_status: entry.snapshot ? (entry.snapshot.cached || entry.last_error || !detected ? "stale" : "fresh")
+        : entry.last_error ? "failed" : "unobserved",
+      ...entry,
+    };
+  };
+
   const getAppState = () => ({
     active_provider: settings.active_provider,
-    providers,
+    providers: Object.fromEntries(Object.entries(providers).map(([pid, entry]) => [pid, providerWireState(entry)])),
     snapshot: providers[settings.active_provider]?.snapshot || null,
     settings: { ...settings, hidden_providers: [...settings.hidden_providers] },
     resolved_language: settings.language === "en" ? "en" : "zh",
@@ -1115,7 +1143,13 @@ function installMockTauriInitScript(mockOptions = {}) {
               can_install_in_app: true,
               install_block_reason: null,
             };
-          case "refresh_quota":
+          case "refresh_quota": {
+            if (opts.recheckProviders?.[args.provider]) {
+              Object.assign(providers[args.provider], opts.recheckProviders[args.provider]);
+              emit("quota-state-updated", getAppState());
+            }
+            return getAppState();
+          }
           case "refresh_all_quotas":
             return getAppState();
           case "get_tray_hover_preview":
@@ -2041,6 +2075,78 @@ describe("TokenBar UI Headless Chromium E2E", () => {
     }
   });
 
+  it("shows a proxy failure, then copies login guidance only after explicit exit and rechecks to a real zero", async () => {
+    const zeroSnapshot = {
+      provider: "codex", source: "official-codex-app-server", agy_binary: "/synthetic/new/codex",
+      cli_version: "1.4.2", account: null, plan: "Pro", fetched_at: "2026-12-25T12:00:00Z", cached: false,
+      groups: [{ name: "Codex", models: [], weekly: { remaining_percent: 0, used_percent: 100 } }],
+    };
+    const { context, page, errors } = await openPage("index.html", undefined, {
+      activeProvider: "codex",
+      language: "en",
+      staleProviders: { codex: {
+        snapshot: null, last_error: "Not logged in to Codex CLI. Run `codex login`.",
+        authentication: "unknown", read_status: "failed", failure: "proxy_authentication",
+      } },
+      recheckProviders: { codex: {
+        detected_path: "/synthetic/new/codex", snapshot: zeroSnapshot, last_error: null,
+        authentication: "signed_in", identity: "known", read_status: "fresh", failure: null,
+      } },
+    });
+    try {
+      // 步骤1：认证误导文案不能覆盖代理失败；无快照时不能显示 0%。
+      const login = page.locator('#gauge-card [data-copy-cmd="codex login"]');
+      const gaugeValue = page.locator("#gauge-card .gauge-num");
+      assert.equal(await login.count(), 0);
+      assert.equal(await gaugeValue.count(), 0);
+
+      // 步骤2：仅改结构化认证字段，主窗口必须重绘登录引导；复制不触发重检。
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+        authentication: "signed_out",
+      }));
+      await login.click();
+      await page.waitForSelector('#gauge-card [data-copy-cmd="codex login"].copied');
+      assert.equal(await page.evaluate(() => window.__TOKENBAR_E2E_LOG__.filter((e) => e.cmd === "refresh_quota").length), 0);
+
+      // 步骤3：用户重检后 Rust 广播新路径、会话与实测零值，退出引导消失。
+      await page.click("#btn-inline-check");
+      await gaugeValue.waitFor();
+      await page.waitForFunction(() => document.querySelector("#gauge-card .gauge-num")?.textContent === "0%");
+      assert.equal(await login.count(), 0);
+      const refresh = await page.evaluate(() => window.__TOKENBAR_E2E_LOG__.find((e) => e.cmd === "refresh_quota"));
+      assert.deepEqual(refresh.args, { provider: "codex", force: true });
+      assert.match(await page.locator("#prov-codex").getAttribute("title"), /synthetic\/new\/codex/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("distinguishes an invalid custom path from login and rechecks after a path change", async () => {
+    const { context, page, errors } = await openPage("index.html", undefined, {
+      activeProvider: "codex",
+      language: "en",
+      staleProviders: { codex: {
+        snapshot: null, detected_path: null, availability: "custom_path_invalid",
+        last_error: "Missing synthetic CLI path", read_status: "failed", failure: "cli_unavailable",
+      } },
+      recheckProviders: { codex: {
+        detected_path: "/synthetic/rechecked/codex", availability: "cli_detected",
+        authentication: "signed_out", last_error: null, failure: null, read_status: "unobserved",
+      } },
+    });
+    try {
+      assert.match(await page.innerText("#gauge-card"), /CLI path is unavailable/);
+      assert.equal(await page.locator('#gauge-card [data-copy-cmd="codex login"]').count(), 0);
+      await page.click("#btn-inline-recheck");
+      await page.waitForSelector('#gauge-card [data-copy-cmd="codex login"]');
+      assert.doesNotMatch(await page.innerText("#gauge-card"), /CLI path is unavailable/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  });
+
   it("clearly marks stale cached Codex quota with last successful sync time across dashboard and hover preview", async () => {
     const twoHoursAgoIso = new Date(Date.now() - 2 * 3_600_000).toISOString();
     const { context, page, errors } = await openPage(
@@ -2261,6 +2367,7 @@ describe("TokenBar UI Headless Chromium E2E", () => {
             last_error: "Official `mmx` CLI not found.",
             fetched_at: twoHoursAgoIso,
             plan: "API Balance · ¥42.80",
+            billing: "balance",
             groups: [],
           },
         },

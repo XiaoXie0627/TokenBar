@@ -1,3 +1,4 @@
+use crate::provider_state::{AuthEvidence, ReadFailure};
 use chrono::{DateTime, Datelike, Utc};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use regex::Regex;
@@ -1174,6 +1175,7 @@ fn run_agy_headless_command(
 enum HeadlessUsageOutcome {
     Snapshot(QuotaSnapshot),
     AuthError(String),
+    RequestFailed(String),
     FallbackToPty,
 }
 
@@ -1188,13 +1190,10 @@ fn is_headless_auth_error(combined: &str) -> bool {
     {
         return false;
     }
-    lower.contains("not signed in")
-        || lower.contains("please sign in")
-        || lower.contains("sign in to")
-        || lower.contains("not authenticated")
-        || lower.contains("unauthenticated")
-        || lower.contains("authentication required")
-        || lower.contains("not logged in")
+    matches!(ReadFailure::from_diagnostic(&lower), ReadFailure::Other)
+        && (lower.contains("not signed in")
+            || lower.contains("not logged in")
+            || lower.contains("please sign in"))
 }
 
 fn try_fetch_headless_usage(
@@ -1247,7 +1246,15 @@ fn try_fetch_headless_usage(
         );
     }
 
-    HeadlessUsageOutcome::FallbackToPty
+    match ReadFailure::from_diagnostic(&combined) {
+        ReadFailure::ProxyAuthentication => HeadlessUsageOutcome::RequestFailed(
+            "Antigravity: proxy authentication required.".into(),
+        ),
+        ReadFailure::Timeout => {
+            HeadlessUsageOutcome::RequestFailed("Antigravity usage request timed out.".into())
+        }
+        _ => HeadlessUsageOutcome::FallbackToPty,
+    }
 }
 
 /// Format a `cmd.exe /D /S /C` raw command line for invoking a `.cmd`/`.bat` wrapper on Windows.
@@ -1420,6 +1427,7 @@ impl Drop for ChildGuard {
 pub fn fetch_live_quota(
     custom_agy_path: Option<&str>,
     timeout: Duration,
+    evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
     let agy_path = find_agy_binary(custom_agy_path)?;
     let agy_display = agy_path.to_string_lossy().into_owned();
@@ -1432,7 +1440,11 @@ pub fn fetch_live_quota(
     let overall_deadline = Instant::now() + timeout;
     match try_fetch_headless_usage(&agy_path, &agy_display, &sandbox_dir, timeout) {
         HeadlessUsageOutcome::Snapshot(snap) => return Ok(snap),
-        HeadlessUsageOutcome::AuthError(err) => return Err(err),
+        HeadlessUsageOutcome::AuthError(err) => {
+            evidence.signed_out();
+            return Err(err);
+        }
+        HeadlessUsageOutcome::RequestFailed(err) => return Err(err),
         HeadlessUsageOutcome::FallbackToPty => {}
     }
 
@@ -1440,11 +1452,23 @@ pub fn fetch_live_quota(
         .saturating_duration_since(Instant::now())
         .max(Duration::from_secs(6).min(timeout));
 
-    match fetch_live_quota_once(&agy_path, &agy_display, &sandbox_dir, pty_timeout, true) {
+    match fetch_live_quota_once(
+        &agy_path,
+        &agy_display,
+        &sandbox_dir,
+        pty_timeout,
+        true,
+        evidence,
+    ) {
         Ok(snap) => Ok(snap),
-        Err(err) if err.contains("SETTINGS_FLAG_UNSUPPORTED") => {
-            fetch_live_quota_once(&agy_path, &agy_display, &sandbox_dir, pty_timeout, false)
-        }
+        Err(err) if err.contains("SETTINGS_FLAG_UNSUPPORTED") => fetch_live_quota_once(
+            &agy_path,
+            &agy_display,
+            &sandbox_dir,
+            pty_timeout,
+            false,
+            evidence,
+        ),
         Err(err) => Err(err),
     }
 }
@@ -1455,6 +1479,7 @@ fn fetch_live_quota_once(
     sandbox_dir: &Path,
     timeout: Duration,
     with_statusline_capture: bool,
+    evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
     let pty_system = native_pty_system();
     let pair = pty_system
@@ -1605,8 +1630,18 @@ fn fetch_live_quota_once(
 
         let banner_screen = vt.screen().contents();
         if !is_prompt_ready(&banner_screen)
-            && banner_screen.to_lowercase().contains("not signed in")
+            && matches!(
+                ReadFailure::from_diagnostic(&banner_screen),
+                ReadFailure::Other
+            )
+            && should_confirm_signed_out(
+                &banner_screen,
+                Instant::now(),
+                started_at,
+                &mut signed_out_first_seen,
+            )
         {
+            evidence.signed_out();
             return Err(
                 "`agy` is not signed in. Open Terminal and run `agy` to complete official sign-in."
                     .to_string(),
@@ -1706,6 +1741,7 @@ fn fetch_live_quota_once(
             }
         }
 
+        evidence.signed_in(snap.account.as_deref());
         Ok(snap)
     })();
 
@@ -2188,7 +2224,8 @@ Antigravity CLI 1.5.21
     #[test]
     #[ignore = "invokes local official agy CLI"]
     fn live_pty_usage_smoke() {
-        let snap = fetch_live_quota(None, Duration::from_secs(22)).expect("live agy /usage failed");
+        let snap = fetch_live_quota(None, Duration::from_secs(22), &mut AuthEvidence::default())
+            .expect("live agy /usage failed");
         println!("{}", serde_json::to_string_pretty(&snap).unwrap());
         assert!(!snap.groups.is_empty());
     }

@@ -1,6 +1,7 @@
 //! DeepSeek Harness. Only the unmodified official CLI queries the account.
 //! Session analytics are independent of login and use the default JSONL store.
 use crate::node_cli;
+use crate::provider_state::{AuthEvidence, ReadFailure};
 use crate::pty_quota::{AccountBalance, QuotaSnapshot};
 use crate::storage::PROVIDER_DSH;
 use crate::token_usage::{pretty_model_name, TokenTotals, UsageEvent};
@@ -94,7 +95,7 @@ fn write_profile(dir: &Path, home: &Path, legacy: bool) -> io::Result<()> {
     )
 }
 
-fn parse_balance(out: &str) -> Result<Option<AccountBalance>, String> {
+fn parse_balance(out: &str, evidence: &mut AuthEvidence) -> Result<Option<AccountBalance>, String> {
     let failed = "DeepSeek Harness balance unavailable. Retry or update dsh.";
     let line = out
         .lines()
@@ -102,7 +103,10 @@ fn parse_balance(out: &str) -> Result<Option<AccountBalance>, String> {
         .ok_or(failed)?;
     let value: serde_json::Value = serde_json::from_str(line).map_err(|_| failed)?;
     match value["status"].as_str() {
-        Some("signed-out") => return Ok(None),
+        Some("signed-out") => {
+            evidence.signed_out();
+            return Ok(None);
+        }
         Some("ready") => {}
         _ => return Err(failed.into()),
     }
@@ -115,19 +119,26 @@ fn parse_balance(out: &str) -> Result<Option<AccountBalance>, String> {
     }) {
         return Err(failed.into());
     }
+    evidence.signed_in(None);
     Ok(Some(balance))
 }
 
-pub fn fetch_dsh_quota(custom: Option<&str>, timeout: Duration) -> Result<QuotaSnapshot, String> {
+pub fn fetch_dsh_quota(
+    custom: Option<&str>,
+    timeout: Duration,
+    evidence: &mut AuthEvidence,
+) -> Result<QuotaSnapshot, String> {
     let original = home().ok_or("Cannot locate DeepSeek Harness home.")?;
-    fetch_from_home(custom, timeout, &original)
+    fetch_from_home(custom, timeout, &original, evidence)
 }
 
 fn fetch_from_home(
     custom: Option<&str>,
     timeout: Duration,
     original: &Path,
+    evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
+    // 步骤1：初始化离线结果；没有 CLI 时，只在未指定路径且已有日志时保留回退。
     let mut snapshot = QuotaSnapshot {
         provider: PROVIDER_DSH.into(),
         source: LOCAL_SOURCE.into(),
@@ -145,6 +156,7 @@ fn fetch_from_home(
         Err(_) if custom.is_none() && original.join("sessions").is_dir() => return Ok(snapshot),
         Err(e) => return Err(e),
     };
+    // 步骤2：通过隔离配置启动官方查询；不直接读取账号文件。
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
@@ -171,17 +183,22 @@ fn fetch_from_home(
     }
     write_profile(temp.path(), original, version.starts_with("0.1."))
         .map_err(|_| "Cannot isolate the DeepSeek Harness account for balance lookup.")?;
-    let (code, out, _) = run(
+    let (code, out, stderr) = run(
         &["--profile", "tokenbar"],
         version,
         timeout.saturating_sub(start.elapsed()),
     )?;
     if code != 0 {
+        // 只返回已知传输原因，不把账号查询的原始输出发送到窗口。
+        if let Some(reason) = ReadFailure::safe_transport_message(&format!("{stderr} {out}")) {
+            return Err(format!("DeepSeek Harness account request failed: {reason}"));
+        }
         return Err("DeepSeek Harness account service unavailable. Check your dsh version.".into());
     }
     snapshot.cli_version = Some(version.to_owned());
     snapshot.agy_binary = binary.to_string_lossy().into_owned();
-    snapshot.balance = parse_balance(&out)?;
+    // 步骤3：保留独立认证证据；明确退出仍返回离线结果，空钱包是有效余额。
+    snapshot.balance = parse_balance(&out, evidence)?;
     if snapshot.balance.is_some() {
         snapshot.source = "official_dsh_cli".into();
         snapshot.plan = Some("API Balance".into());
@@ -609,7 +626,13 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         }
-        let snap = fetch_from_home(None, Duration::from_secs(22), original.path()).unwrap();
+        let snap = fetch_from_home(
+            None,
+            Duration::from_secs(22),
+            original.path(),
+            &mut AuthEvidence::default(),
+        )
+        .unwrap();
         assert_eq!(snap.source, LOCAL_SOURCE);
         assert!(snap.balance.is_none());
         assert_eq!(fs::read_to_string(path).unwrap(), fixture);
@@ -707,27 +730,44 @@ mod tests {
 
     #[test]
     fn balance_keeps_wallets_separate_and_rejects_incomplete_responses() {
+        let mut evidence = AuthEvidence::default();
         let parsed = parse_balance(concat!(
             "other output\n",
             r#"TOKENBAR_DSH={"status":"ready","recharge":[{"currency":"CNY","balance":"0E-16"},{"currency":"USD","balance":"1.23"}],"bonus":[{"currency":"CNY","balance":"5.0000000000000000"}]}"#
-        )).unwrap().unwrap();
+        ), &mut evidence).unwrap().unwrap();
         assert_eq!(parsed.recharge[0].balance, "0E-16");
         assert_eq!(parsed.recharge[1].currency, "USD");
         assert_eq!(parsed.bonus[0].balance, "5.0000000000000000");
         assert_eq!(
-            parse_balance(r#"TOKENBAR_DSH={"status":"signed-out"}"#).unwrap(),
+            parse_balance(r#"TOKENBAR_DSH={"status":"signed-out"}"#, &mut evidence).unwrap(),
             None
         );
-        let empty = parse_balance(r#"TOKENBAR_DSH={"status":"ready","recharge":[],"bonus":[]}"#)
-            .unwrap()
-            .unwrap();
+        assert_eq!(
+            evidence.authentication,
+            crate::provider_state::Authentication::SignedOut
+        );
+        let empty = parse_balance(
+            r#"TOKENBAR_DSH={"status":"ready","recharge":[],"bonus":[]}"#,
+            &mut evidence,
+        )
+        .unwrap()
+        .unwrap();
         assert!(empty.recharge.is_empty() && empty.bonus.is_empty());
+        assert_eq!(
+            evidence.authentication,
+            crate::provider_state::Authentication::SignedIn
+        );
+        assert!(evidence.scope.is_none());
         for invalid in [
             r#"{"status":"failed"}"#,
             r#"{"status":"ready","recharge":[{"currency":"CNY","balance":"NaN"}],"bonus":[]}"#,
             r#"{"status":"ready","recharge":[{"currency":"CNY","balance":"1"}]}"#,
         ] {
-            assert!(parse_balance(&format!("TOKENBAR_DSH={invalid}")).is_err());
+            assert!(parse_balance(
+                &format!("TOKENBAR_DSH={invalid}"),
+                &mut AuthEvidence::default()
+            )
+            .is_err());
         }
     }
 
@@ -779,7 +819,8 @@ mod tests {
     #[test]
     #[ignore = "requires local Harness sessions and a signed-in official dsh"]
     fn live_dsh_balance_and_sessions() {
-        let snap = fetch_dsh_quota(None, Duration::from_secs(22)).unwrap();
+        let snap =
+            fetch_dsh_quota(None, Duration::from_secs(22), &mut AuthEvidence::default()).unwrap();
         assert!(snap.balance.is_some());
         let today = Local::now().date_naive();
         let (sessions, events) = scan_local_usage(

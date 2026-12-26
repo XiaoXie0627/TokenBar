@@ -8,6 +8,7 @@
 //!   `~/.minimax/v2/sqlite/runtime-state.sqlite` (`local_runtime_token_usage`) and
 //!   `~/.minimax/sqlite.db` (`token_usage`).
 
+use crate::provider_state::{AuthEvidence, ReadFailure};
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
@@ -358,6 +359,7 @@ fn parse_quota_payload(
 pub fn fetch_minimax_quota(
     custom_path: Option<&str>,
     timeout: Duration,
+    evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
     let binary = find_mmx_binary(custom_path)?;
     let proxy_plan = crate::cli_proxy::resolve_cli_proxy_plan();
@@ -380,13 +382,14 @@ pub fn fetch_minimax_quota(
     })
     .filter(|s| !s.is_empty());
 
+    // 步骤1：认证仅用官方状态与邮箱字段；不读取 key 来构造展示或身份。
     let auth_timeout = overall_deadline
         .saturating_duration_since(Instant::now())
         .min(Duration::from_secs(12));
     let mut account: Option<String> = None;
 
     if !auth_timeout.is_zero() {
-        if let Ok((auth_code, auth_out, _)) = run_mmx_command(
+        if let Ok((auth_code, auth_out, auth_err)) = run_mmx_command(
             &binary,
             &[
                 "auth",
@@ -399,7 +402,17 @@ pub fn fetch_minimax_quota(
             auth_timeout,
             &proxy_plan,
         ) {
+            if auth_code != 0 {
+                if let Some(reason) =
+                    ReadFailure::safe_transport_message(&format!("{auth_err} {auth_out}"))
+                {
+                    return Err(format!(
+                        "MiniMax CLI authentication request failed: {reason}"
+                    ));
+                }
+            }
             if auth_code == 3 {
+                evidence.signed_out();
                 return Err(
                     "MiniMax CLI (`mmx`) is not signed in. Run `mmx auth login` in your terminal."
                         .to_string(),
@@ -407,10 +420,11 @@ pub fn fetch_minimax_quota(
             }
             if auth_code == 0 {
                 if let Some(v) = extract_json_object(&auth_out) {
+                    let email = v.get("email").and_then(Value::as_str);
+                    evidence.signed_in(email);
                     account = v
                         .get("email")
                         .or_else(|| v.get("account"))
-                        .or_else(|| v.get("key"))
                         .and_then(Value::as_str)
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty());
@@ -436,6 +450,7 @@ pub fn fetch_minimax_quota(
         }
     }
 
+    // 步骤2：如仍需读取额度，用剩余时限查询；传输失败优先于退出码推断。
     let quota_timeout = overall_deadline.saturating_duration_since(Instant::now());
     if quota_timeout.is_zero() {
         return Err("Timed out waiting for official mmx CLI.".to_string());
@@ -455,27 +470,19 @@ pub fn fetch_minimax_quota(
         &proxy_plan,
     )?;
 
+    let combined = format!("{stderr}\n{stdout}");
+    if code != 0 {
+        if let Some(reason) = ReadFailure::safe_transport_message(&combined) {
+            return Err(format!("MiniMax CLI quota request failed: {reason}"));
+        }
+    }
     if code == 3 {
+        evidence.signed_out();
         return Err(
-            "MiniMax CLI (`mmx`) is not signed in. Run `mmx auth login` in your terminal."
-                .to_string(),
+            "MiniMax CLI (`mmx`) is not signed in. Run `mmx auth login` in your terminal.".into(),
         );
     }
-
     if code != 0 {
-        let combined = format!("{stderr}\n{stdout}");
-        let lower = combined.to_ascii_lowercase();
-        if lower.contains("not authenticated")
-            || lower.contains("not logged in")
-            || lower.contains("no credentials")
-            || lower.contains("unauthorized")
-            || lower.contains("api key") && lower.contains("missing")
-        {
-            return Err(
-                "MiniMax CLI (`mmx`) is not signed in. Run `mmx auth login` in your terminal."
-                    .to_string(),
-            );
-        }
         let first_line = combined
             .lines()
             .map(str::trim)
@@ -1022,7 +1029,8 @@ mod tests {
     #[test]
     #[ignore = "runs against real local `mmx` CLI and `~/.minimax` SQLite databases"]
     fn live_smoke_fetch_and_scan_minimax() {
-        let snap = fetch_minimax_quota(None, Duration::from_secs(15)).expect("live mmx quota");
+        let snap = fetch_minimax_quota(None, Duration::from_secs(15), &mut AuthEvidence::default())
+            .expect("live mmx quota");
         println!("MINIMAX LIVE SNAPSHOT: {snap:#?}");
         assert_eq!(snap.provider, "minimax");
         let cutoff = Local::now().date_naive() - chrono::Duration::days(30);
