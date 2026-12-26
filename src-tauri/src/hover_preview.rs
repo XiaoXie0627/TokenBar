@@ -259,10 +259,13 @@ pub struct HoverOtherProvider {
     pub remaining_percent: Option<f64>,
     pub status_tag: Option<String>,
     pub stale: bool,
+    pub fetched_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TrayHoverPreviewPayload {
+    #[serde(skip)]
+    pub(crate) quota_revision: u64,
     pub seq: u64,
     pub language: String,
     pub theme: String,

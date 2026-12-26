@@ -256,6 +256,10 @@ impl AlertTracker {
         self.notified_tier.clear();
     }
 
+    pub(crate) fn forget_provider(&mut self, provider: &str) {
+        self.notified_tier.retain(|(id, ..), _| id != provider);
+    }
+
     /// Evaluate a fresh live quota snapshot against configured thresholds.
     ///
     /// Rules:

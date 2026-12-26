@@ -3,7 +3,8 @@ use crate::storage::{
     PROVIDER_CODEBUDDY, PROVIDER_COMMANDCODE, PROVIDER_DOUBAOWORK, PROVIDER_DSH, PROVIDER_MINIMAX,
     PROVIDER_QODER, PROVIDER_TRAE, PROVIDER_WORKBUDDY,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct ProviderCapabilities {
@@ -61,8 +62,9 @@ pub enum Authentication {
 
 /// Official account metadata only. Do not build this from a display badge, cached snapshot,
 /// CLI path, API key or organization name. Deliberately not serialized into WebViews.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct AccountScope(String);
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct AccountScope([u8; 32]);
 
 #[derive(Default)]
 pub(crate) struct AuthEvidence {
@@ -82,7 +84,10 @@ impl AuthEvidence {
                         && !value.chars().any(char::is_whitespace)
                 })
             })
-            .map(|value| AccountScope(value.to_ascii_lowercase()));
+            .map(|value| {
+                let digest = Sha256::digest(value.to_ascii_lowercase().as_bytes());
+                AccountScope(digest.into())
+            });
     }
 
     pub(crate) fn signed_out(&mut self) {

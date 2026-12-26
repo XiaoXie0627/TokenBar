@@ -5986,9 +5986,11 @@
       };
     }
     if (chosen) {
+      const stale = isProviderQuotaStale(pState);
       return {
         label: chosen.label,
-        value: `${Math.round(clampPct(chosen.pct))}%`,
+        value: `${Math.round(clampPct(chosen.pct))}%${stale ? "*" : ""}`,
+        staleTitle: stale ? formatStaleGaugeFootText(pState, t()) : "",
         placeholder: false,
       };
     }
@@ -6037,10 +6039,10 @@
     if (IS_LINUX) {
       const items = [];
       for (const pid of previewProvs.slice(0, 3)) {
-        const { value } = selectTrayPreviewQuota(pid, view, trayMetric);
+        const { value, staleTitle } = selectTrayPreviewQuota(pid, view, trayMetric);
         if (!pinnedTrayProvs.length && value === "—") continue;
         const name = { claude: "Claude", kimi: "Kimi" }[pid] || getProviderMeta(pid).name;
-        items.push(`<span data-preview-provider="${pid}">${escapeHtml(name)} ${escapeHtml(value)}</span>`);
+        items.push(`<span data-preview-provider="${pid}" title="${escapeHtml(staleTitle || "")}">${escapeHtml(name)} ${escapeHtml(value)}</span>`);
       }
       if (showTokens) {
         items.push(`<span data-preview-tokens="true">${hasLiveTokens ? escapeHtml(tokenText) : "…"}</span>`);
@@ -6064,7 +6066,7 @@
         const q = selectTrayPreviewQuota(pid, view, trayMetric);
         const iconSvg = TRAY_PREVIEW_ICONS[pid] || TRAY_PREVIEW_ICONS.tokenbar;
         parts.push(
-          `<span class="tray-preview-item" data-preview-provider="${escapeHtml(pid)}"><span class="tray-preview-icon">${iconSvg}</span><span class="tray-preview-stack"><span class="tray-preview-k">${escapeHtml(q.label)}</span><span class="tray-preview-v${q.placeholder ? " is-placeholder" : ""}">${escapeHtml(q.value)}</span></span></span>`
+          `<span class="tray-preview-item" data-preview-provider="${escapeHtml(pid)}" title="${escapeHtml(q.staleTitle || "")}"><span class="tray-preview-icon">${iconSvg}</span><span class="tray-preview-stack"><span class="tray-preview-k">${escapeHtml(q.label)}</span><span class="tray-preview-v${q.placeholder ? " is-placeholder" : ""}">${escapeHtml(q.value)}</span></span></span>`
         );
       });
       if (showTokens) {
@@ -7217,6 +7219,8 @@
   }
 
   function renderAll(rawView) {
+    // 额度失效事件先到时，丢弃仍携带旧额度的异步响应。
+    if (rawView?.quota_revision < state.view?.quota_revision) return;
     const view = overlayPendingSettings(rawView);
     const prevActive = state.view ? getActiveProvider(state.view) : null;
     state.view = view;
@@ -10411,8 +10415,7 @@
         try {
           const updatedView = await invoke("set_launch_at_login", { enabled: targetEnabled });
           if (updatedView) {
-            state.view = overlayPendingSettings(updatedView);
-            renderAll(state.view);
+            renderAll(updatedView);
           }
         } catch (err) {
           state.uiError = t().launchAtLoginFailed(err);
@@ -10608,18 +10611,28 @@
     });
 
     await listen("quota-state-updated", (event) => {
-      if (event && event.payload) {
-        state.receivedLiveStateEvent = true;
-        // Ignore superseded provider-switch events while a newer switch is in flight
-        if (
-          state.pendingProviderTarget &&
-          event.payload.active_provider &&
-          event.payload.active_provider !== state.pendingProviderTarget
-        ) {
-          return;
+      const incoming = event?.payload;
+      if (!incoming) return;
+      state.receivedLiveStateEvent = true;
+      const target = state.pendingProviderTarget;
+      if (target && incoming.active_provider && incoming.active_provider !== target) {
+        // 步骤1：保留用户刚选的提供方，但不能连同旧切换结果一起忽略更新的额度失效。
+        if (state.view && incoming.quota_revision > state.view.quota_revision) {
+          const active = getProviderState(incoming, target);
+          renderAll({
+            ...state.view,
+            quota_revision: incoming.quota_revision,
+            providers: incoming.providers,
+            snapshot: active.snapshot,
+            refreshing: active.refreshing,
+            last_error: active.last_error,
+            cooldown_remaining_secs: active.cooldown_remaining_secs,
+          });
         }
-        renderAll(event.payload);
+        return;
       }
+      // 步骤2：没有切换冲突时，按正常顺序消费 Rust 的当前视图。
+      renderAll(incoming);
     });
 
     await listen("quota-alert", (event) => {
