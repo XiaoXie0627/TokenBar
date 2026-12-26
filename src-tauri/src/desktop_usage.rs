@@ -135,6 +135,7 @@ impl Roots {
             .detected_path(provider)
             .ok_or_else(|| format!("No local {provider} desktop logs found"))?;
         Ok(QuotaSnapshot {
+            billing: None,
             provider: provider.into(),
             source: format!("{provider}_desktop_local"),
             agy_binary: path.to_string_lossy().into_owned(),

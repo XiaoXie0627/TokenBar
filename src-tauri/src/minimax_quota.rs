@@ -218,6 +218,7 @@ fn parse_quota_payload(
                 (None, None) => "API Balance".to_string(),
             };
             return Ok(QuotaSnapshot {
+                billing: Some(crate::provider_state::BillingKind::Balance),
                 provider: "minimax".to_string(),
                 source: "official-mmx-cli".to_string(),
                 agy_binary: binary.to_string_lossy().into_owned(),
@@ -342,6 +343,9 @@ fn parse_quota_payload(
     };
 
     Ok(QuotaSnapshot {
+        billing: groups
+            .is_empty()
+            .then_some(crate::provider_state::BillingKind::ApiKey),
         provider: "minimax".to_string(),
         source: "official-mmx-cli".to_string(),
         agy_binary: binary.to_string_lossy().into_owned(),
@@ -939,6 +943,10 @@ mod tests {
         .expect("sk-api balance payload should succeed without model_remains");
         assert_eq!(snap.provider, "minimax");
         assert_eq!(snap.plan.as_deref(), Some("API Balance · -0.06"));
+        assert_eq!(
+            snap.billing,
+            Some(crate::provider_state::BillingKind::Balance)
+        );
         assert!(snap.groups.is_empty());
 
         let positive = serde_json::json!({

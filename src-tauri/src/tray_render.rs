@@ -525,6 +525,7 @@ mod tests {
         weekly: Option<f64>,
     ) -> QuotaSnapshot {
         QuotaSnapshot {
+            billing: None,
             provider: provider.to_string(),
             source: "test".to_string(),
             agy_binary: provider.to_string(),

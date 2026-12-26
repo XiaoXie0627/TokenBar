@@ -1375,6 +1375,9 @@ fn build_snapshot(
     groups: Vec<QuotaGroup>,
 ) -> QuotaSnapshot {
     QuotaSnapshot {
+        billing: groups
+            .is_empty()
+            .then_some(crate::provider_state::BillingKind::ApiKey),
         provider: "claude".to_string(),
         source: "official-claude-cli".to_string(),
         agy_binary: claude_display.to_string(),

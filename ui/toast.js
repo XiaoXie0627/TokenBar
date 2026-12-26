@@ -225,6 +225,7 @@
   }
 
   async function presentAlert(payload) {
+    // 步骤1：先过滤过期或已撤回的提醒，再应用外观和内容。
     if (typeof payload?.seq === "number") {
       if (payload.seq <= latestSeq) return;
       latestSeq = payload.seq;
@@ -233,6 +234,7 @@
       applyToastTheme(payload.theme, payload.resolved_theme);
     }
     if (!renderAlert(payload)) return;
+    // 步骤2：等待绘制后复核活动序号，撤销或替换的提醒不能请求显示。
     const seq = activeSeq;
     revealingSeq = seq;
     await waitForPaintOrTimeout(50);
@@ -241,6 +243,7 @@
       return;
     }
     try {
+      // 步骤3：由原生窗口再次校验同一序号，完成后只释放本轮显示标记。
       await invoke("show_alert_toast_window", { seq });
     } catch (_) {
       // Ignore transient IPC errors during window lifecycle transitions.

@@ -39,6 +39,7 @@ v8_valueserializer = "0.1.2"
 sha2 = "0.11"
 crc32c = "0.6"
 tempfile = "3"
+trash = "5.4.2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

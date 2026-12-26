@@ -271,6 +271,7 @@ pub fn fetch_trae_quota(
                         .and_then(|raw| parse_trae_version(&raw))
                 {
                     return Ok(QuotaSnapshot {
+                        billing: None,
                         provider: "trae".to_string(),
                         source: TRAE_LOCAL_SOURCE.to_string(),
                         agy_binary: binary_display,
@@ -287,6 +288,7 @@ pub fn fetch_trae_quota(
             }
             if !has_custom && has_local_trae_logs() {
                 return Ok(QuotaSnapshot {
+                    billing: None,
                     provider: "trae".to_string(),
                     source: TRAE_LOCAL_SOURCE.to_string(),
                     agy_binary: String::new(),
@@ -307,6 +309,7 @@ pub fn fetch_trae_quota(
         Err(err) => {
             if !has_custom && has_local_trae_logs() {
                 return Ok(QuotaSnapshot {
+                    billing: None,
                     provider: "trae".to_string(),
                     source: TRAE_LOCAL_SOURCE.to_string(),
                     agy_binary: String::new(),

@@ -460,6 +460,7 @@ impl Drop for PtyChildGuard {
 
 #[derive(Debug, Clone, PartialEq)]
 struct ParsedKimiUsage {
+    billing: crate::provider_state::BillingKind,
     cli_version: Option<String>,
     model_name: Option<String>,
     plan: Option<String>,
@@ -680,6 +681,7 @@ fn parse_kimi_usage_screen(screen: &str) -> Result<ParsedKimiUsage, String> {
                 && !screen_lower.contains("error"))
         {
             return Ok(ParsedKimiUsage {
+                billing: crate::provider_state::BillingKind::ApiKey,
                 cli_version,
                 model_name,
                 plan: Some("API Key".to_string()),
@@ -689,6 +691,7 @@ fn parse_kimi_usage_screen(screen: &str) -> Result<ParsedKimiUsage, String> {
         }
         if screen_lower.contains("no usage data available") {
             return Ok(ParsedKimiUsage {
+                billing: crate::provider_state::BillingKind::Unknown,
                 cli_version,
                 model_name,
                 plan: plan.or_else(|| Some("Free".to_string())),
@@ -700,6 +703,7 @@ fn parse_kimi_usage_screen(screen: &str) -> Result<ParsedKimiUsage, String> {
     }
 
     Ok(ParsedKimiUsage {
+        billing: crate::provider_state::BillingKind::Percentage,
         cli_version,
         model_name,
         plan,
@@ -993,6 +997,7 @@ pub fn fetch_kimi_quota(
     };
 
     Ok(QuotaSnapshot {
+        billing: Some(parsed.billing),
         provider: "kimi".to_string(),
         source: "official-kimi-cli".to_string(),
         agy_binary: binary.to_string_lossy().into_owned(),
@@ -1358,6 +1363,10 @@ mod tests {
         let api_key_screen = "╭ Usage ╮\n│ Usage endpoint not available for this provider │\n╰───────╯\n";
         let api_parsed = parse_kimi_usage_screen(api_key_screen).expect("api key screen should return Ok");
         assert_eq!(api_parsed.plan.as_deref(), Some("API Key"));
+        assert_eq!(
+            api_parsed.billing,
+            crate::provider_state::BillingKind::ApiKey
+        );
         assert!(api_parsed.five_hour.is_none());
         assert!(api_parsed.weekly.is_none());
 

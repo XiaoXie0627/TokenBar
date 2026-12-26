@@ -155,6 +155,21 @@ pub enum ReadStatus {
     Failed,
 }
 
+impl ReadStatus {
+    pub(crate) fn for_reading(
+        snapshot: Option<&QuotaSnapshot>,
+        failed: bool,
+        available: bool,
+    ) -> Self {
+        match snapshot {
+            Some(snap) if snap.cached || failed || !available => Self::Stale,
+            Some(_) => Self::Fresh,
+            None if failed => Self::Failed,
+            None => Self::Unobserved,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadFailure {
@@ -165,6 +180,20 @@ pub enum ReadFailure {
 }
 
 impl ReadFailure {
+    pub(crate) fn rpc_proxy_message(error: &serde_json::Value) -> Option<&'static str> {
+        [
+            "/code",
+            "/status",
+            "/data/code",
+            "/data/status",
+            "/data/statusCode",
+        ]
+        .iter()
+        .filter_map(|path| error.pointer(path))
+        .any(|code| code.as_i64() == Some(407) || code.as_str() == Some("407"))
+        .then_some("Proxy authentication required (HTTP 407).")
+    }
+
     pub(crate) fn from_diagnostic(error: &str) -> Self {
         // 只分类传输诊断；绝不从错误文本设置登录证据。
         let lower = error.to_ascii_lowercase();
@@ -196,7 +225,7 @@ impl ReadFailure {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BillingKind {
     Unknown,
@@ -212,6 +241,7 @@ impl BillingKind {
         caps: ProviderCapabilities,
         snapshot: Option<&QuotaSnapshot>,
     ) -> Self {
+        // 步骤1：优先使用能力、钱包和周期等结构化证据，计划展示文案不决定新读数类型。
         if !caps.has_live_reading() {
             return Self::LocalUsage;
         }
@@ -227,7 +257,13 @@ impl BillingKind {
         if snapshot.source == crate::dsh_quota::LOCAL_SOURCE {
             return Self::LocalUsage;
         }
-        // 兼容已保存的旧快照及以官方计划标记表达余额/BYOK 的 CLI。
+        if let Some(kind) = snapshot.billing {
+            return kind;
+        }
+        // 步骤2：只兼容没有类型字段的旧缓存；新读数缺少证据时保持未知。
+        if !snapshot.cached {
+            return Self::Unknown;
+        }
         let plan = snapshot
             .plan
             .as_deref()
@@ -235,7 +271,7 @@ impl BillingKind {
             .to_ascii_lowercase();
         if plan.starts_with("api balance") {
             Self::Balance
-        } else if ["api key", "bedrock", "vertex", "foundry"]
+        } else if ["api key", "apikey", "bedrock", "vertex", "foundry"]
             .iter()
             .any(|kind| plan.contains(kind))
         {

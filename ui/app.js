@@ -2287,6 +2287,11 @@
     return meta.desktop ? dict.desktopMissing(meta.name) : dict.cliNotFoundTitle(meta.name);
   }
 
+  function providerUnavailableGuidance(pState, provider, meta, dict) {
+    return pState?.availability === "custom_path_invalid"
+      ? dict.cliInvalidPathDesc : getCliNotFoundGuidance(provider, meta, dict);
+  }
+
   function isProviderSignedOut(pState) {
     return pState?.availability === "cli_detected" && pState?.authentication === "signed_out";
   }
@@ -2296,7 +2301,7 @@
   }
 
   function isProviderQuotaStale(pState) {
-    return Boolean(pState?.snapshot && !pState.refreshing && !isProviderNeedsLogin(pState) && pState.read_status === "stale");
+    return Boolean(pState?.snapshot && !isProviderNeedsLogin(pState) && pState.read_status === "stale");
   }
 
   function getProviderStaleReason(pState, meta, dict) {
@@ -3673,8 +3678,7 @@
     // Case 2: CLI not installed & no cached quota
     if (!primary && !isProviderAvailable(pState)) {
       state.lastGaugePct = null;
-      const guidance = pState?.availability === "custom_path_invalid"
-        ? dict.cliInvalidPathDesc : getCliNotFoundGuidance(activePid, meta, dict);
+      const guidance = providerUnavailableGuidance(pState, activePid, meta, dict);
       const installCmd = getProviderInstallCmd(meta);
       const showNotFoundFeedback =
         state.recheckNotFoundPid === activePid && Date.now() < state.recheckNotFoundUntil;
@@ -5555,8 +5559,7 @@
           </div>
         `;
       } else if (!groups.length && !isProviderAvailable(pState)) {
-        const guidance = pState?.availability === "custom_path_invalid"
-        ? dict.cliInvalidPathDesc : getCliNotFoundGuidance(activePid, meta, dict);
+        const guidance = providerUnavailableGuidance(pState, activePid, meta, dict);
         const installCmd = getProviderInstallCmd(meta);
         const recheckLabel = pState?.refreshing
           ? dict.recheckingCliBtn
@@ -6002,6 +6005,7 @@
   }
 
   function renderTrayPreview(view = state.view) {
+    // 步骤1：从当前设置草稿确定可见来源和指标，不写回实际托盘。
     const strip = $("tray-preview-strip");
     if (!strip || !view) return;
     const s = view.settings || {};
@@ -6027,6 +6031,7 @@
       }
     }
 
+    // 步骤2：独立读取今日用量；额度失效不能隐藏本地统计。
     const allTokenReport = state.tokenCache.get("all");
     const rawTodayTokens = allTokenReport?.today?.totals?.total_tokens;
     const hasLiveTokens = typeof rawTodayTokens === "number";
@@ -6036,6 +6041,7 @@
         ? "120万"
         : "1.2M";
 
+    // 步骤3：逐项消费带可信标记的预览值，保留各平台的显示上限。
     if (IS_LINUX) {
       const items = [];
       for (const pid of previewProvs.slice(0, 3)) {
@@ -6773,9 +6779,25 @@
     }, 190);
   }
 
+  function isRevokedQuotaAlert(provider, epoch) {
+    const currentEpoch = state.view?.providers?.[provider]?.scope_epoch;
+    return Number.isSafeInteger(epoch) && Number.isSafeInteger(currentEpoch) && epoch < currentEpoch;
+  }
+
+  function revokeQuotaToasts() {
+    // 步骤1：视图确认了新账号代际后，立即撤下已经显示的旧提醒，不保留退场动画。
+    for (const el of $("toast-stack")?.querySelectorAll("[data-quota-scope-epoch]") || []) {
+      if (isRevokedQuotaAlert(el.dataset.quotaProvider, Number(el.dataset.quotaScopeEpoch))) {
+        clearTimeout(el._dismissTimer);
+        el.remove();
+      }
+    }
+  }
+
   function pushQuotaToast(item, isTest) {
     const stack = $("toast-stack");
-    if (!stack || !item) return;
+    // 步骤1：动画错峰或跨 IPC 迟到的提醒，真正进栈前再核对代际。
+    if (!stack || !item || (!isTest && isRevokedQuotaAlert(item.provider, item.scope_epoch))) return;
 
     while (stack.children.length >= MAX_VISIBLE_TOASTS) {
       dismissToast(stack.firstElementChild);
@@ -6809,6 +6831,11 @@
 
     const el = document.createElement("div");
     el.className = `toast-item ${isCritical ? "severity-critical" : "severity-warning"}`;
+    // 步骤2：只记录真实提醒的来源和代际，方便视图更新时定向撤销。
+    if (!isTest && Number.isSafeInteger(item.scope_epoch)) {
+      el.dataset.quotaProvider = item.provider;
+      el.dataset.quotaScopeEpoch = String(item.scope_epoch);
+    }
     el.setAttribute("role", "status");
     el.style.setProperty("--toast-duration", `${TOAST_DURATION_MS}ms`);
 
@@ -6879,6 +6906,7 @@
       }
     });
 
+    // 步骤3：插入后启动倒计时，悬停期间暂停。
     stack.appendChild(el);
     if (!el.matches(":hover")) {
       startTimer();
@@ -7224,6 +7252,7 @@
     const view = overlayPendingSettings(rawView);
     const prevActive = state.view ? getActiveProvider(state.view) : null;
     state.view = view;
+    revokeQuotaToasts();
     syncCooldownTimers(view);
     const activePid = getActiveProvider(view);
     const providerSwitched = !!(prevActive && prevActive !== activePid);
@@ -9691,6 +9720,7 @@
   }
 
   async function handleManualRefresh(activePid = getActiveProvider()) {
+    // 步骤1：清除本次重检的错误提示并并行刷新离线统计。
     state.uiError = null;
     state.dismissedErrors.delete("ui");
     state.dismissedErrors.delete("token");
@@ -9705,6 +9735,7 @@
       loadModelSpeedBadges(true);
     }
     try {
+      // 步骤2：只发起官方重检，等待 Rust 广播可信额度，命令失败则更新错误栏。
       await invoke("refresh_quota", { provider: activePid, force: true });
     } catch (err) {
       state.uiError = t().refreshFailed(err);

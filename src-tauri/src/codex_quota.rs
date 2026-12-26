@@ -1,4 +1,4 @@
-use crate::provider_state::{AuthEvidence, ReadFailure};
+use crate::provider_state::{AuthEvidence, BillingKind, ReadFailure};
 use crate::pty_quota::{QuotaGroup, QuotaSnapshot, QuotaWindow};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde_json::Value;
@@ -1280,8 +1280,8 @@ fn parse_limit_entry(limit_id: &str, entry: &Value, now_utc: DateTime<Utc>) -> O
 
 fn rpc_error_message(resp: &Value) -> Option<String> {
     let err = resp.get("error").filter(|v| !v.is_null())?;
-    if err.get("code").and_then(Value::as_i64) == Some(407) {
-        return Some("Proxy authentication required (HTTP 407).".into());
+    if let Some(message) = ReadFailure::rpc_proxy_message(err) {
+        return Some(message.into());
     }
     let msg = err
         .get("message")
@@ -1294,9 +1294,11 @@ fn rpc_error_message(resp: &Value) -> Option<String> {
 }
 
 fn observe_account(response: &Value, evidence: &mut AuthEvidence) {
+    // 步骤1：只接受成功 RPC 的结构化账号数据，错误不能撤销原会话。
     let Some(result) = response.get("result") else {
         return;
     };
+    // 步骤2：仅将官方账号邮箱交给范围判定；空账号须结合认证要求确认退出。
     if let Some(account) = result.get("account").filter(|v| v.is_object()) {
         if account.get("type").and_then(Value::as_str) == Some("chatgpt") {
             evidence.signed_in(account.get("email").and_then(Value::as_str));
@@ -1350,6 +1352,11 @@ fn parse_rpc_responses(
         && acct_result.get("account").is_some_and(Value::is_null);
     let non_quota_plan = non_quota_plan_label(account_type, is_custom_no_auth);
     let is_non_quota_account = non_quota_plan.is_some();
+    let billing = is_non_quota_account.then_some(if is_custom_no_auth {
+        BillingKind::Unknown
+    } else {
+        BillingKind::ApiKey
+    });
 
     let email = account_obj
         .and_then(|a| a.get("email"))
@@ -1366,6 +1373,7 @@ fn parse_rpc_responses(
     if let Some(err_msg) = rpc_error_message(limits_resp) {
         if is_non_quota_account {
             return Ok(QuotaSnapshot {
+                billing,
                 provider: "codex".to_string(),
                 source: "official-codex-app-server".to_string(),
                 agy_binary: codex_binary.to_string(),
@@ -1441,6 +1449,7 @@ fn parse_rpc_responses(
     }
 
     Ok(QuotaSnapshot {
+        billing,
         provider: "codex".to_string(),
         source: "official-codex-app-server".to_string(),
         agy_binary: codex_binary.to_string(),
@@ -1688,6 +1697,7 @@ pub fn fetch_live_quota(
     timeout: Duration,
     evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
+    // 步骤1：优先使用明确配置的路径，保留账号证据和读取错误。
     let resolved = resolve_codex_binary(custom_path)?;
     match fetch_live_quota_with_binary(&resolved.path, timeout, evidence) {
         Ok(snapshot) => Ok(snapshot),
@@ -1696,6 +1706,7 @@ pub fn fetch_live_quota(
                 && resolved.is_store_managed
                 && should_retry_store_codex_error(&first_err) =>
         {
+            // 步骤2：只有自动探测的商店版本失效时，才尝试其他已安装版本。
             let retry_roots = WindowsStoreSearchRoots::from_system_env()
                 .with_path_hints(&[resolved.path.as_path()])
                 .with_hkcu_package_roots(true);
@@ -3001,6 +3012,12 @@ mod tests {
                 .expect("non-quota account should tolerate empty limits");
             assert_eq!(s2.plan.as_deref(), Some(expected_plan));
             assert!(s2.groups.is_empty());
+            if acct_resp["result"]["account"].is_null() {
+                // 不要求 OpenAI 登录不代表已知第三方提供方如何计费。
+                for snapshot in [s1, s2] {
+                    assert_eq!(snapshot.billing, Some(BillingKind::Unknown));
+                }
+            }
         }
 
         assert_eq!(format_plan_type(Some("chatgpt"), Some("unknown")), None);
@@ -3276,11 +3293,7 @@ HKEY_CURRENT_USER\Software\Classes\Local Settings\Software\Microsoft\Windows\Cur
 
     #[test]
     fn rejects_invalid_explicit_store_and_non_store_paths() {
-        let base = tempfile::Builder::new()
-            .prefix("tokenbar-codex-stale-store-test-")
-            .tempdir()
-            .unwrap()
-            .keep();
+        let base = crate::workspace_test_dir("tokenbar-codex-stale-store-test-");
         let local_app = base.join("LocalAppData");
         let old_deleted = local_app
             .join("OpenAI")
@@ -3329,11 +3342,7 @@ HKEY_CURRENT_USER\Software\Classes\Local Settings\Software\Microsoft\Windows\Cur
     fn fetch_live_quota_honors_explicit_store_path_even_when_it_fails() {
         use std::os::unix::fs::PermissionsExt;
 
-        let base = tempfile::Builder::new()
-            .prefix("tokenbar-codex-fetch-retry-test-")
-            .tempdir()
-            .unwrap()
-            .keep();
+        let base = crate::workspace_test_dir("tokenbar-codex-fetch-retry-test-");
         let bin_root = base.join("OpenAI").join("Codex").join("bin");
         let old_path = bin_root.join("0.112.0").join("codex.exe");
         let new_path = bin_root.join("0.115.0").join("codex.exe");

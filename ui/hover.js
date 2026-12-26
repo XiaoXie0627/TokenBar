@@ -210,13 +210,17 @@
     updatedWrap.title = payload.stale && payload.fetched_at
       ? `${dict.staleShort} · ${new Date(payload.fetched_at).toLocaleString()}` : "";
     updatedWrap.classList.remove("is-refreshing", "is-error", "is-muted");
-    if (payload.refreshing) {
+    if (payload.stale && payload.fetched_at) {
+      updatedWrap.classList.add("is-error");
+      const age = `${dict.staleShort} · ${formatRelative(payload.fetched_at, dict)}`;
+      updatedText.textContent = payload.refreshing ? `${age} · ${dict.syncing}` : age;
+    } else if (payload.refreshing) {
       updatedWrap.classList.add("is-refreshing");
       updatedText.textContent = dict.syncing;
     } else if (payload.mode_kind === "error") {
       updatedWrap.classList.add("is-error");
       updatedText.textContent = dict.syncFailed;
-    } else if ((payload.stale || payload.error_hint) && payload.fetched_at) {
+    } else if (payload.error_hint && payload.fetched_at) {
       updatedWrap.classList.add("is-error");
       updatedText.textContent = `${dict.staleShort} · ${formatRelative(payload.fetched_at, dict)}`;
     } else if (!payload.fetched_at) {
@@ -456,10 +460,8 @@
     });
 
     await listen("appearance-updated", (event) => {
-      const snap = event?.payload;
-      if (snap && (snap.settings?.theme || snap.resolved_theme)) {
-        applyHoverTheme(snap.settings?.theme, snap.resolved_theme);
-      }
+      const appearance = event?.payload;
+      if (appearance) applyHoverTheme(appearance.theme, appearance.resolved_theme);
     });
 
     const pending = await invoke("get_tray_hover_preview");

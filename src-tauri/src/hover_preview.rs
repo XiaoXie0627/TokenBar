@@ -2,11 +2,8 @@
 //! tray-icon hover preview card.
 
 use crate::macos_window::LogicalRect;
+use crate::provider_state::{BillingKind, ProviderCapabilities};
 use crate::pty_quota::QuotaSnapshot;
-use crate::storage::{
-    normalize_provider, PROVIDER_CODEBUDDY, PROVIDER_COMMANDCODE, PROVIDER_GROK, PROVIDER_QODER,
-    PROVIDER_TRAE,
-};
 use serde::Serialize;
 use std::time::Instant;
 
@@ -327,47 +324,14 @@ pub fn compute_hover_card_height(other_providers_count: usize) -> f64 {
 }
 
 pub fn classify_empty_groups_mode(snapshot: &QuotaSnapshot) -> Option<&'static str> {
-    if !snapshot.groups.is_empty() {
-        return None;
+    let caps = ProviderCapabilities::for_provider(&snapshot.provider);
+    match BillingKind::from_snapshot(caps, Some(snapshot)) {
+        BillingKind::LocalUsage => Some("local_only"),
+        BillingKind::Balance if snapshot.balance.is_some() => Some("balance"),
+        BillingKind::ApiKey => Some("api_key"),
+        BillingKind::NoPersonalQuota => Some("team"),
+        _ => None,
     }
-    if snapshot.balance.is_some() {
-        return Some("balance");
-    }
-    let provider = normalize_provider(&snapshot.provider);
-    if matches!(
-        snapshot.source.as_str(),
-        "official_codebuddy_cli_local"
-            | "official_qoder_cli_local"
-            | "official_trae_cli_local"
-            | "official_commandcode_cli_local"
-            | "workbuddy_desktop_local"
-            | "doubaowork_desktop_local"
-            | crate::dsh_quota::LOCAL_SOURCE
-    ) || matches!(
-        provider,
-        PROVIDER_CODEBUDDY | PROVIDER_QODER | PROVIDER_TRAE | PROVIDER_COMMANDCODE
-    ) {
-        return Some("local_only");
-    }
-    if let Some(ref plan) = snapshot.plan {
-        let lower = plan.to_ascii_lowercase();
-        if provider == PROVIDER_GROK
-            && lower
-                .split(|c: char| !c.is_ascii_alphanumeric())
-                .any(|w| w == "team")
-        {
-            return Some("team");
-        }
-        if lower.contains("api key")
-            || lower.contains("apikey")
-            || lower.contains("bedrock")
-            || lower.contains("vertex")
-            || lower.contains("foundry")
-        {
-            return Some("api_key");
-        }
-    }
-    None
 }
 
 #[cfg(test)]

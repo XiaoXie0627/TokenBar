@@ -451,17 +451,25 @@ pub(crate) fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String
             Err(err) => return Err(format!("Failed to open temp file: {err}")),
         }
     };
-    // 步骤2：成功写入并同步后才替换正式文件；失败保留临时文件供检查。
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|err| format!("Failed to write temp file: {err}"))?;
+    // 步骤2：同步并关闭暂存文件后再原子提交，Windows 也能移动失败的文件。
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
+    let committed = written
+        .map_err(|err| format!("Failed to write temp file: {err}"))
+        .and_then(|()| commit_staged_file(&tmp, path));
+    // 步骤3：只将本次独占创建的失败副本移到系统回收站；不可用时保留并报告，绝不硬删。
+    committed.map_err(|error| match trash::delete(&tmp) {
+        Ok(()) => error,
+        Err(trash_error) => format!("{error}; failed to move temp file to Trash: {trash_error}"),
+    })
+}
 
+fn commit_staged_file(tmp: &Path, path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         let mut last_err = String::from("rename failed");
         for attempt in 0..4 {
-            match fs::rename(&tmp, path) {
+            match fs::rename(tmp, path) {
                 Ok(()) => return Ok(()),
                 Err(e) => {
                     let retryable = e.kind() == std::io::ErrorKind::PermissionDenied
@@ -480,7 +488,7 @@ pub(crate) fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String
 
     #[cfg(not(windows))]
     {
-        if let Err(e) = fs::rename(&tmp, path) {
+        if let Err(e) = fs::rename(tmp, path) {
             return Err(format!("Failed to commit file: {e}"));
         }
         Ok(())
@@ -766,6 +774,22 @@ pub fn save_cached_heatmap_usage(report: &HeatmapUsageReport) {
 mod tests {
     use super::*;
     use crate::refresh_policy::{RANDOM_TIER_ACTIVE, REFRESH_MODE_MANUAL};
+
+    #[test]
+    fn failed_atomic_settings_and_cache_writes_do_not_accumulate_staging_files() {
+        let dir = crate::workspace_test_dir("tokenbar-atomic-write-");
+        for name in ["settings.json", "token-index.bin"] {
+            // 步骤1：以同名目录阻止原子提交，确定失败发生在写完暂存文件之后。
+            let target = dir.join(name);
+            fs::create_dir(&target).unwrap();
+            for contents in [b"first".as_slice(), b"second".as_slice()] {
+                let err = write_atomic_bytes(&target, contents).unwrap_err();
+                assert!(err.starts_with("Failed to commit file:"), "{err}");
+            }
+        }
+        // 步骤2：同一目录只能留下两个原始目标，不能积累失败的暂存副本。
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    }
 
     #[test]
     fn deserializes_legacy_settings_with_multi_provider_defaults() {

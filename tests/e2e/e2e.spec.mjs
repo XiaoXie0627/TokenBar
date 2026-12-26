@@ -918,6 +918,7 @@ function installMockTauriInitScript(mockOptions = {}) {
       authentication: !percentage && !balance ? "not_applicable"
         : localReading && detected ? "signed_out" : detected && entry.snapshot ? "signed_in" : "unknown",
       identity: "unknown",
+      scope_epoch: 0,
       billing: localReading ? "local_usage" : entry.snapshot?.balance ? "balance"
         : entry.snapshot?.groups?.length ? "percentage" : "unknown",
       failure: entry.last_error ? (detected ? "other" : "cli_unavailable") : null,
@@ -2153,6 +2154,7 @@ describe("TokenBar UI Headless Chromium E2E", () => {
   });
 
   it("distinguishes an invalid custom path from login and rechecks after a path change", async () => {
+    // 步骤1：注入无效路径，确认页面只给路径指引，不误导用户登录。
     const { context, page, errors } = await openPage("index.html", undefined, {
       activeProvider: "codex",
       language: "en",
@@ -2168,6 +2170,7 @@ describe("TokenBar UI Headless Chromium E2E", () => {
     try {
       assert.match(await page.innerText("#gauge-card"), /CLI path is unavailable/);
       assert.equal(await page.locator('#gauge-card [data-copy-cmd="codex login"]').count(), 0);
+      // 步骤2：重检找到 CLI 后，官方退出证据才切换到登录指引。
       await page.click("#btn-inline-recheck");
       await page.waitForSelector('#gauge-card [data-copy-cmd="codex login"]');
       assert.doesNotMatch(await page.innerText("#gauge-card"), /CLI path is unavailable/);
@@ -2191,6 +2194,10 @@ describe("TokenBar UI Headless Chromium E2E", () => {
       // 步骤1：冷启动没有错误文案，仍须把缓存显示成带成功时间的旧值。
       assert.match(await page.innerText("#gauge-card"), /64(?:\.0)?%/);
       assert.match(await page.innerText("#gauge-stale-foot", { timeout: 1500 }), /Last synced/i);
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { refreshing: true }));
+      assert.match(await page.innerText("#gauge-card"), /64(?:\.0)?%/);
+      assert.match(await page.locator("#gauge-stale-foot").textContent({ timeout: 1500 }), /Last synced/i);
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { refreshing: false }));
       // 步骤2：设置预览不能把同一份旧数据呈现为实时余量。
       await page.click("#nav-settings");
       await page.click("#tab-settings-menubar");
@@ -2237,6 +2244,68 @@ describe("TokenBar UI Headless Chromium E2E", () => {
     }
   });
 
+  it("revokes visible and late main-window alerts on logout or account change", async () => {
+    const { context, page } = await openPage("index.html", undefined, { activeProvider: "codex" });
+    try {
+      // 步骤1：先验证 8% 已进主窗，同时保留另一个来源和手动测试的独立提醒。
+      await page.clock.install();
+      const item = {
+        provider: "codex", scope_epoch: 0, severity: "warning", window: "weekly",
+        remaining_percent: 8, threshold_percent: 10,
+      };
+      const low = page.locator("#toast-stack .toast-pct-pill", { hasText: /^8(?:\.0)?%$/ });
+      await page.evaluate((item) => {
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", {
+          is_test: false, items: [item, { ...item, provider: "claude", remaining_percent: 9 }],
+        });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", {
+          is_test: true, items: [{ ...item, remaining_percent: 5 }],
+        });
+      }, item);
+      await page.clock.runFor(100);
+      assert.equal(await low.count(), 1);
+      // 步骤2：退出立即撤回已显示的 8%，其他来源和手动测试仍在。
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+        snapshot: null, scope_epoch: 1, authentication: "signed_out", read_status: "failed",
+      }));
+      assert.equal(await low.count(), 0);
+      assert.equal(await page.locator("#toast-stack .toast-pct-pill").count(), 2);
+      // 步骤3：重新登录后的新提醒可显示；直接换号必须撤回它，同时拒收排队和迟到的旧消息。
+      await page.evaluate((item) => {
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { authentication: "signed_in", read_status: "fresh" });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", { is_test: false, items: [{ ...item, scope_epoch: 1 }] });
+      }, item);
+      await page.clock.runFor(100);
+      assert.equal(await low.count(), 1);
+      await page.evaluate((item) => {
+        const previous = { is_test: false, items: [{ ...item, scope_epoch: 1 }] };
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", previous);
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { scope_epoch: 2, identity: "changed" });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", previous);
+      }, item);
+      await page.clock.runFor(200);
+      assert.equal(await low.count(), 0);
+      assert.equal(await page.locator("#toast-stack .toast-pct-pill").count(), 2);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("applies the top-level Rust appearance event on Hover", async () => {
+    const { context, page } = await openPage("hover.html", undefined, {
+      hoverPayload: { seq: 1, theme: "dark", resolved_theme: "dark", language: "en", other_providers: [] },
+    });
+    try {
+      assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT__("appearance-updated", {
+        theme: "light", resolved_theme: "light",
+      }));
+      assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+    } finally {
+      await context.close();
+    }
+  });
+
   it("keeps Hover usage while revoking old quota and never reveals a stale Toast", async () => {
     const old = {
       seq: 1, language: "en", theme: "dark", resolved_theme: "dark", provider: "codex", provider_name: "Codex",
@@ -2252,6 +2321,11 @@ describe("TokenBar UI Headless Chromium E2E", () => {
       assert.match(await hover.page.innerText("#hp-hero"), /64/);
       assert.match(await hover.page.innerText("#hp-updated-text"), /Stale/);
       assert.match(await hover.page.getAttribute("#hp-updated", "title"), /2026/);
+      await hover.page.evaluate((previous) => {
+        window.__TOKENBAR_E2E_EMIT__("tray-hover-preview-update", { ...previous, refreshing: true });
+      }, old);
+      assert.match(await hover.page.innerText("#hp-hero"), /64/);
+      assert.match(await hover.page.innerText("#hp-updated-text"), /Stale/);
       await emptyToast.page.waitForFunction(() => window.__TOKENBAR_E2E_LOG__.some(({ cmd }) => cmd === "get_pending_alert"));
       assert.equal(await emptyToast.page.evaluate(() => window.__TOKENBAR_E2E_LOG__.filter(({ cmd }) => cmd === "show_alert_toast_window").length), 0);
       // 步骤2：退出投影取代旧额度，保留今日用量；迟到的旧 Hover 更新不能反向覆盖。

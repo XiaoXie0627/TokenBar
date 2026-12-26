@@ -96,6 +96,7 @@ fn write_profile(dir: &Path, home: &Path, legacy: bool) -> io::Result<()> {
 }
 
 fn parse_balance(out: &str, evidence: &mut AuthEvidence) -> Result<Option<AccountBalance>, String> {
+    // 步骤1：仅解析官方返回的结构化状态，明确退出时停止读取钱包。
     let failed = "DeepSeek Harness balance unavailable. Retry or update dsh.";
     let line = out
         .lines()
@@ -110,6 +111,7 @@ fn parse_balance(out: &str, evidence: &mut AuthEvidence) -> Result<Option<Accoun
         Some("ready") => {}
         _ => return Err(failed.into()),
     }
+    // 步骤2：校验币种和金额后才确认登录；合法空钱包不是读取失败。
     let balance: AccountBalance = serde_json::from_value(value).map_err(|_| failed)?;
     // The platform also returns ready for an account with no wallets yet.
     if !balance.recharge.iter().chain(&balance.bonus).all(|w| {
@@ -140,6 +142,7 @@ fn fetch_from_home(
 ) -> Result<QuotaSnapshot, String> {
     // 步骤1：初始化离线结果；没有 CLI 时，只在未指定路径且已有日志时保留回退。
     let mut snapshot = QuotaSnapshot {
+        billing: None,
         provider: PROVIDER_DSH.into(),
         source: LOCAL_SOURCE.into(),
         agy_binary: String::new(),

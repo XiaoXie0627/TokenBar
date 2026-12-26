@@ -79,6 +79,8 @@ pub struct QuotaSnapshot {
     pub account: Option<String>,
     pub plan: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing: Option<crate::provider_state::BillingKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub balance: Option<AccountBalance>,
     pub fetched_at: String,
     pub cached: bool,
@@ -330,11 +332,7 @@ pub fn run_statusline_capture_if_requested() -> bool {
     }
 
     if let Ok(json) = serde_json::to_string(&merged) {
-        let tmp = out_path.with_extension(format!("tmp.{}", std::process::id()));
-        if fs::write(&tmp, &json).is_ok() && fs::rename(&tmp, &out_path).is_err() {
-            let _ = fs::write(&out_path, &json);
-            let _ = fs::remove_file(&tmp);
-        }
+        let _ = crate::storage::write_atomic_bytes(&out_path, json.as_bytes());
     }
     true
 }
@@ -384,7 +382,9 @@ struct TempFileGuard(PathBuf);
 
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if self.0.is_file() {
+            let _ = trash::delete(&self.0);
+        }
     }
 }
 
@@ -599,6 +599,7 @@ pub fn parse_usage_screen(
     }
 
     Ok(QuotaSnapshot {
+        billing: None,
         provider: "antigravity".to_string(),
         source: "official_agy_cli_usage".to_string(),
         agy_binary: agy_binary.to_string(),
@@ -946,11 +947,9 @@ pub(crate) fn parse_agy_usage_json(
         return Err("`agy usage --json` contained no valid quota windows.".to_string());
     }
 
-    let account = non_empty_trimmed(
-        data.get("account")
-            .or_else(|| data.get("email"))
-            .and_then(Value::as_str),
-    );
+    let account = ["/email", "/account/email", "/account"]
+        .iter()
+        .find_map(|path| non_empty_trimmed(data.pointer(path).and_then(Value::as_str)));
     let plan = non_empty_trimmed(
         data.get("plan_tier")
             .or_else(|| data.get("plan"))
@@ -958,6 +957,7 @@ pub(crate) fn parse_agy_usage_json(
     );
 
     Ok(QuotaSnapshot {
+        billing: None,
         provider: "antigravity".to_string(),
         source: "official_agy_cli_usage".to_string(),
         agy_binary: agy_binary.to_string(),
@@ -1429,17 +1429,33 @@ pub fn fetch_live_quota(
     timeout: Duration,
     evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
+    // 步骤1：只使用已配置或探测到的官方 CLI，在独立沙箱内查询。
     let agy_path = find_agy_binary(custom_agy_path)?;
-    let agy_display = agy_path.to_string_lossy().into_owned();
     let sandbox_dir = dirs::config_dir()
         .unwrap_or_else(env::temp_dir)
         .join("tokenbar")
         .join("pty-sandbox");
-    let _ = fs::create_dir_all(&sandbox_dir);
+    // 步骤2：把同一沙箱交给无头和 PTY 两条路径，不读取用户的凭据或历史日志。
+    fetch_agy_in(&agy_path, &sandbox_dir, timeout, evidence)
+}
+
+fn fetch_agy_in(
+    agy_path: &Path,
+    sandbox_dir: &Path,
+    timeout: Duration,
+    evidence: &mut AuthEvidence,
+) -> Result<QuotaSnapshot, String> {
+    // 步骤1：先尝试无头查询，只有明确不支持时才需要 PTY。
+    let agy_display = agy_path.to_string_lossy().into_owned();
+    let _ = fs::create_dir_all(sandbox_dir);
 
     let overall_deadline = Instant::now() + timeout;
-    match try_fetch_headless_usage(&agy_path, &agy_display, &sandbox_dir, timeout) {
-        HeadlessUsageOutcome::Snapshot(snap) => return Ok(snap),
+    match try_fetch_headless_usage(agy_path, &agy_display, sandbox_dir, timeout) {
+        // 步骤2：成功时只提交本次官方身份；显示名称或缺失邮箱不会产生可靠范围。
+        HeadlessUsageOutcome::Snapshot(snap) => {
+            evidence.signed_in(snap.account.as_deref());
+            return Ok(snap);
+        }
         HeadlessUsageOutcome::AuthError(err) => {
             evidence.signed_out();
             return Err(err);
@@ -1448,23 +1464,24 @@ pub fn fetch_live_quota(
         HeadlessUsageOutcome::FallbackToPty => {}
     }
 
+    // 步骤3：旧版缺少无头命令时交给 PTY；不支持设置参数才重试简化入口。
     let pty_timeout = overall_deadline
         .saturating_duration_since(Instant::now())
         .max(Duration::from_secs(6).min(timeout));
 
     match fetch_live_quota_once(
-        &agy_path,
+        agy_path,
         &agy_display,
-        &sandbox_dir,
+        sandbox_dir,
         pty_timeout,
         true,
         evidence,
     ) {
         Ok(snap) => Ok(snap),
         Err(err) if err.contains("SETTINGS_FLAG_UNSUPPORTED") => fetch_live_quota_once(
-            &agy_path,
+            agy_path,
             &agy_display,
-            &sandbox_dir,
+            sandbox_dir,
             pty_timeout,
             false,
             evidence,
@@ -1497,7 +1514,7 @@ fn fetch_live_quota_once(
     let settings_file_path = sandbox_dir.join(format!("sl-cfg-{}-{}.json", std::process::id(), seq));
     let _settings_guard = if with_statusline_capture {
         if let Some(json) = build_statusline_settings_json(&capture_path) {
-            if fs::write(&settings_file_path, json).is_ok() {
+            if crate::storage::write_atomic_bytes(&settings_file_path, json.as_bytes()).is_ok() {
                 Some(TempFileGuard(settings_file_path.clone()))
             } else {
                 None
@@ -1636,8 +1653,8 @@ fn fetch_live_quota_once(
             )
             && should_confirm_signed_out(
                 &banner_screen,
-                Instant::now(),
                 started_at,
+                Instant::now(),
                 &mut signed_out_first_seen,
             )
         {
@@ -1754,6 +1771,94 @@ fn fetch_live_quota_once(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn write_fake_agy(dir: &Path, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let binary = dir.join("agy");
+        let mut file = fs::File::create_new(&binary).unwrap();
+        file.write_all(script.as_bytes()).unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        binary
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn legacy_pty_signed_out_is_confirmed_after_startup_grace() {
+        let dir = crate::workspace_test_dir("tokenbar-agy-legacy-");
+        let binary = write_fake_agy(
+            &dir,
+            r#"#!/bin/sh
+case "$1" in
+  --version) printf 'agy 1.0.0\n'; exit 0;;
+  usage) printf 'unknown command usage\n' >&2; exit 1;;
+esac
+printf 'You are currently not signed in.\r\n'
+while IFS= read -r line; do :; done
+"#,
+        );
+        let mut evidence = AuthEvidence::default();
+        // 步骤1：模拟旧版本不支持 JSON，进入真正的 PTY 等待确认。
+        let err = fetch_agy_in(&binary, &dir, Duration::from_secs(5), &mut evidence).unwrap_err();
+        // 步骤2：稳定退出提示必须成为结构化认证证据，而非用量超时。
+        assert_eq!(
+            evidence.authentication,
+            crate::provider_state::Authentication::SignedOut,
+            "{err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn headless_usage_reports_official_email_as_reliable_scope() {
+        use serde_json::json;
+        // 步骤1：分别输入账号、独立邮箱和展示名，避免把任意字符串当成可靠换号证据。
+        let email = "new@synthetic.invalid";
+        for (mut data, expected) in [
+            (json!({"account": email}), Some(email)),
+            (json!({"account": {}, "email": email}), Some(email)),
+            (json!({"account": {"email": email}}), Some(email)),
+            (json!({"account": "Team A"}), None),
+            (json!({}), None),
+        ] {
+            data["groups"] = json!([{"name":"Gemini","buckets":[{"window":"weekly","remaining_fraction":0.64}]}]);
+            let payload = json!({"status":"SUCCESS","command":{"data":data}});
+            let dir = crate::workspace_test_dir("tokenbar-agy-headless-");
+            let script = format!(
+                r#"#!/bin/sh
+case "$1" in
+  --version) printf 'agy 1.0.0\n';;
+  usage) printf '%s\n' '{payload}';;
+esac
+"#
+            );
+            let binary = write_fake_agy(&dir, &script);
+            // 步骤2：经无头查询交给实际范围判定；未知身份不会覆盖前次已知范围。
+            let mut evidence = AuthEvidence::default();
+            let snap = fetch_agy_in(&binary, &dir, Duration::from_secs(2), &mut evidence).unwrap();
+            assert_eq!(
+                evidence.authentication,
+                crate::provider_state::Authentication::SignedIn
+            );
+            if expected.is_some() {
+                assert_eq!(snap.account.as_deref(), expected);
+            }
+            let mut observed = crate::provider_state::ObservedAuthentication::default();
+            let mut previous = AuthEvidence::default();
+            previous.signed_in(Some("old@synthetic.invalid"));
+            observed.observe(previous);
+            observed.observe(evidence);
+            assert_eq!(
+                observed.identity,
+                if expected.is_some() {
+                    crate::provider_state::IdentityEvidence::Changed
+                } else {
+                    crate::provider_state::IdentityEvidence::Unknown
+                }
+            );
+        }
+    }
 
     const SAMPLE_RAW: &str = "\
 \x1b[32mAntigravity CLI 1.5.21\x1b[0m\r\n\
