@@ -1,3 +1,4 @@
+use crate::provider_state::{AuthEvidence, BillingKind, ReadFailure};
 use crate::pty_quota::{QuotaGroup, QuotaSnapshot, QuotaWindow};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde_json::Value;
@@ -649,8 +650,6 @@ where
 struct ResolvedCodexBinary {
     path: PathBuf,
     is_store_managed: bool,
-    #[cfg_attr(not(test), allow(dead_code))]
-    recovered_from_stale_store_path: bool,
 }
 
 #[cfg(not(windows))]
@@ -695,39 +694,7 @@ fn resolve_codex_binary_with_roots(
             return Ok(ResolvedCodexBinary {
                 path: expanded,
                 is_store_managed: is_store,
-                recovered_from_stale_store_path: false,
             });
-        }
-        if is_store {
-            let recovery_roots = roots.clone().with_path_hints(&[expanded.as_path()]);
-            let (tier0, tier1) = collect_windows_store_codex_candidates_tiered(
-                &recovery_roots,
-                is_non_empty_executable_file,
-            );
-            if let Some(recovered) = tier0.into_iter().chain(tier1).next() {
-                return Ok(ResolvedCodexBinary {
-                    path: recovered,
-                    is_store_managed: true,
-                    recovered_from_stale_store_path: true,
-                });
-            }
-            // Tier 0 & readable directory scan missed: query HKCU AppModel registry (non-admin safe).
-            let reg_roots = recovery_roots.with_hkcu_package_roots(true);
-            let (reg_tier0, reg_tier1) = collect_windows_store_codex_candidates_tiered(
-                &reg_roots,
-                is_non_empty_executable_file,
-            );
-            if let Some(recovered) = reg_tier0.into_iter().chain(reg_tier1).next() {
-                return Ok(ResolvedCodexBinary {
-                    path: recovered,
-                    is_store_managed: true,
-                    recovered_from_stale_store_path: true,
-                });
-            }
-            return Err(format!(
-                "Saved Microsoft Store `codex` path no longer exists ({}), and no updated Store `codex.exe` was found. Clear the custom path in Settings or reopen Codex.",
-                expanded.display()
-            ));
         }
         return Err(format!(
             "Custom `codex` path is not executable: {}",
@@ -752,20 +719,17 @@ fn resolve_codex_binary_with_roots(
                 return Ok(ResolvedCodexBinary {
                     path: staged,
                     is_store_managed: true,
-                    recovered_from_stale_store_path: false,
                 });
             }
             return Ok(ResolvedCodexBinary {
                 path: found,
                 is_store_managed: true,
-                recovered_from_stale_store_path: false,
             });
         }
         let is_store = is_windows_codex_store_managed_path(&found_str);
         return Ok(ResolvedCodexBinary {
             path: found,
             is_store_managed: is_store,
-            recovered_from_stale_store_path: false,
         });
     }
 
@@ -829,7 +793,6 @@ fn resolve_codex_binary_with_roots(
             return Ok(ResolvedCodexBinary {
                 path: candidate,
                 is_store_managed: is_store,
-                recovered_from_stale_store_path: false,
             });
         }
     }
@@ -846,7 +809,6 @@ fn resolve_codex_binary_with_roots(
                 return Ok(ResolvedCodexBinary {
                     path: candidate,
                     is_store_managed: true,
-                    recovered_from_stale_store_path: false,
                 });
             }
         }
@@ -1318,6 +1280,9 @@ fn parse_limit_entry(limit_id: &str, entry: &Value, now_utc: DateTime<Utc>) -> O
 
 fn rpc_error_message(resp: &Value) -> Option<String> {
     let err = resp.get("error").filter(|v| !v.is_null())?;
+    if let Some(message) = ReadFailure::rpc_proxy_message(err) {
+        return Some(message.into());
+    }
     let msg = err
         .get("message")
         .and_then(Value::as_str)
@@ -1325,16 +1290,28 @@ fn rpc_error_message(resp: &Value) -> Option<String> {
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| err.to_string());
-    Some(msg)
+    Some(ReadFailure::safe_transport_message(&msg).map_or(msg, str::to_owned))
 }
 
-fn looks_like_auth_error(msg: &str) -> bool {
-    let lower = msg.to_ascii_lowercase();
-    lower.contains("not logged in")
-        || lower.contains("unauthenticated")
-        || lower.contains("unauthorized")
-        || lower.contains("login required")
-        || lower.contains("authentication required")
+fn observe_account(response: &Value, evidence: &mut AuthEvidence) {
+    // 步骤1：只接受成功 RPC 的结构化账号数据，错误不能撤销原会话。
+    let Some(result) = response.get("result") else {
+        return;
+    };
+    // 步骤2：仅将官方账号邮箱交给范围判定；空账号须结合认证要求确认退出。
+    if let Some(account) = result.get("account").filter(|v| v.is_object()) {
+        if account.get("type").and_then(Value::as_str) == Some("chatgpt") {
+            evidence.signed_in(account.get("email").and_then(Value::as_str));
+        } else {
+            evidence.signed_in(None);
+        }
+    } else if result.get("account").is_some_and(Value::is_null) {
+        match result.get("requiresOpenaiAuth").and_then(Value::as_bool) {
+            Some(true) => evidence.signed_out(),
+            Some(false) => evidence.not_required(),
+            None => {}
+        }
+    }
 }
 
 fn parse_rpc_responses(
@@ -1351,9 +1328,6 @@ fn parse_rpc_responses(
         .and_then(parse_cli_version);
 
     if let Some(err_msg) = rpc_error_message(account_resp) {
-        if looks_like_auth_error(&err_msg) {
-            return Err("Not logged in to Codex CLI. Run `codex login`.".to_string());
-        }
         return Err(format!("Codex account/read failed: {err_msg}"));
     }
 
@@ -1371,9 +1345,18 @@ fn parse_rpc_responses(
     let account_type = account_obj
         .and_then(|a| a.get("type"))
         .and_then(Value::as_str);
-    let is_custom_no_auth = !requires_auth && account_obj.is_none();
+    let is_custom_no_auth = acct_result
+        .get("requiresOpenaiAuth")
+        .and_then(Value::as_bool)
+        == Some(false)
+        && acct_result.get("account").is_some_and(Value::is_null);
     let non_quota_plan = non_quota_plan_label(account_type, is_custom_no_auth);
     let is_non_quota_account = non_quota_plan.is_some();
+    let billing = is_non_quota_account.then_some(if is_custom_no_auth {
+        BillingKind::Unknown
+    } else {
+        BillingKind::ApiKey
+    });
 
     let email = account_obj
         .and_then(|a| a.get("email"))
@@ -1390,6 +1373,7 @@ fn parse_rpc_responses(
     if let Some(err_msg) = rpc_error_message(limits_resp) {
         if is_non_quota_account {
             return Ok(QuotaSnapshot {
+                billing,
                 provider: "codex".to_string(),
                 source: "official-codex-app-server".to_string(),
                 agy_binary: codex_binary.to_string(),
@@ -1401,9 +1385,6 @@ fn parse_rpc_responses(
                 cached: false,
                 groups: Vec::new(),
             });
-        }
-        if looks_like_auth_error(&err_msg) {
-            return Err("Not logged in to Codex CLI. Run `codex login`.".to_string());
         }
         return Err(format!("Codex rateLimits/read failed: {err_msg}"));
     }
@@ -1468,6 +1449,7 @@ fn parse_rpc_responses(
     }
 
     Ok(QuotaSnapshot {
+        billing,
         provider: "codex".to_string(),
         source: "official-codex-app-server".to_string(),
         agy_binary: codex_binary.to_string(),
@@ -1568,6 +1550,7 @@ fn paths_refer_to_same_file(a: &Path, b: &Path) -> bool {
 fn fetch_live_quota_with_binary(
     codex_path: &Path,
     timeout: Duration,
+    evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
     let codex_display = codex_path.to_string_lossy().into_owned();
     let sandbox_dir = dirs::config_dir()
@@ -1657,7 +1640,16 @@ fn fetch_live_quota_with_binary(
                 }
                 match val.get("id").and_then(Value::as_u64) {
                     Some(1) => init_resp = Some(val),
-                    Some(2) => account_resp = Some(val),
+                    Some(2) => {
+                        // 步骤1：先更新账号证据；明确退出时不必等待可能阻塞的额度响应。
+                        observe_account(&val, evidence);
+                        account_resp = Some(val);
+                        if evidence.authentication
+                            == crate::provider_state::Authentication::SignedOut
+                        {
+                            break;
+                        }
+                    }
                     Some(3) => limits_resp = Some(val),
                     _ => {}
                 }
@@ -1675,6 +1667,10 @@ fn fetch_live_quota_with_binary(
 
     child_guard.shutdown(Some(stdin));
 
+    if evidence.authentication == crate::provider_state::Authentication::SignedOut {
+        return Err("Not logged in to Codex CLI. Run `codex login`.".into());
+    }
+    // 步骤2：发布额度或原始传输失败，不把额度错误当成退出。
     let (Some(acct), Some(limits)) = (account_resp, limits_resp) else {
         if disconnected {
             let stderr_note = collect_stderr_snippet(stderr_rx, STDERR_COLLECT_TIMEOUT);
@@ -1695,28 +1691,24 @@ fn fetch_live_quota_with_binary(
 /// Launch the unmodified official `codex` binary in JSON-RPC stdio mode (`codex app-server --stdio`),
 /// query `account/read` and `account/rateLimits/read`, and shut down cleanly without any PTY or HTTP.
 ///
-/// When a saved Microsoft Store / Codex Desktop path fails to launch (e.g. Store updated the versioned
-/// binary directory in-flight), re-detect the current Store binary and retry once.
+/// An auto-detected Microsoft Store CLI can retry on launch failure; an explicit path never falls back.
 pub fn fetch_live_quota(
     custom_path: Option<&str>,
     timeout: Duration,
+    evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
+    // 步骤1：优先使用明确配置的路径，保留账号证据和读取错误。
     let resolved = resolve_codex_binary(custom_path)?;
-    match fetch_live_quota_with_binary(&resolved.path, timeout) {
+    match fetch_live_quota_with_binary(&resolved.path, timeout, evidence) {
         Ok(snapshot) => Ok(snapshot),
         Err(first_err)
-            if resolved.is_store_managed && should_retry_store_codex_error(&first_err) =>
+            if custom_path.is_none()
+                && resolved.is_store_managed
+                && should_retry_store_codex_error(&first_err) =>
         {
-            let expanded_custom = custom_path
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(expand_custom_path);
-            let mut hints: Vec<&Path> = vec![resolved.path.as_path()];
-            if let Some(ref cp) = expanded_custom {
-                hints.push(cp.as_path());
-            }
+            // 步骤2：只有自动探测的商店版本失效时，才尝试其他已安装版本。
             let retry_roots = WindowsStoreSearchRoots::from_system_env()
-                .with_path_hints(&hints)
+                .with_path_hints(&[resolved.path.as_path()])
                 .with_hkcu_package_roots(true);
             let (tier0, tier1) = collect_windows_store_codex_candidates_tiered(
                 &retry_roots,
@@ -1727,7 +1719,7 @@ pub fn fetch_live_quota(
                 .chain(tier1)
                 .find(|candidate| !paths_refer_to_same_file(candidate, &resolved.path));
             if let Some(next_path) = retry_candidate {
-                fetch_live_quota_with_binary(&next_path, timeout)
+                fetch_live_quota_with_binary(&next_path, timeout, evidence)
             } else {
                 Err(first_err)
             }
@@ -2462,6 +2454,18 @@ mod tests {
     }
 
     #[test]
+    fn proxy_failure_is_not_reported_as_codex_logout() {
+        let proxy =
+            serde_json::json!({"error": {"message": "HTTP 407 Proxy Authentication Required"}});
+        let account = serde_json::json!({"result": {"requiresOpenaiAuth": true,
+            "account": {"type": "chatgpt", "email": "synthetic@example.invalid"}}});
+        for (account, limits) in [(&proxy, &proxy), (&account, &proxy)] {
+            let err = parse_rpc_responses(None, account, limits, "codex", Utc::now()).unwrap_err();
+            assert!(err.contains("407"), "{err}");
+        }
+    }
+
+    #[test]
     fn parses_cli_version_from_user_agent() {
         assert_eq!(
             parse_cli_version(
@@ -3008,6 +3012,12 @@ mod tests {
                 .expect("non-quota account should tolerate empty limits");
             assert_eq!(s2.plan.as_deref(), Some(expected_plan));
             assert!(s2.groups.is_empty());
+            if acct_resp["result"]["account"].is_null() {
+                // 不要求 OpenAI 登录不代表已知第三方提供方如何计费。
+                for snapshot in [s1, s2] {
+                    assert_eq!(snapshot.billing, Some(BillingKind::Unknown));
+                }
+            }
         }
 
         assert_eq!(format_plan_type(Some("chatgpt"), Some("unknown")), None);
@@ -3282,12 +3292,8 @@ HKEY_CURRENT_USER\Software\Classes\Local Settings\Software\Microsoft\Windows\Cur
     }
 
     #[test]
-    fn recovers_stale_store_custom_path_but_rejects_invalid_non_store_path() {
-        let base = env::temp_dir().join(format!(
-            "tokenbar-codex-stale-store-test-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&base);
+    fn rejects_invalid_explicit_store_and_non_store_paths() {
+        let base = crate::workspace_test_dir("tokenbar-codex-stale-store-test-");
         let local_app = base.join("LocalAppData");
         let old_deleted = local_app
             .join("OpenAI")
@@ -3309,14 +3315,14 @@ HKEY_CURRENT_USER\Software\Classes\Local Settings\Software\Microsoft\Windows\Cur
             fs::set_permissions(&current_exe, fs::Permissions::from_mode(0o755)).unwrap();
         }
 
-        // Even with empty system roots, path hint from stale Store path locates sibling new version.
-        let empty_roots = WindowsStoreSearchRoots::default();
-        let resolved =
-            resolve_codex_binary_with_roots(Some(&old_deleted.to_string_lossy()), &empty_roots)
-                .expect("stale Store custom path should auto-recover to current version");
-        assert_eq!(resolved.path, current_exe);
-        assert!(resolved.is_store_managed);
-        assert!(resolved.recovered_from_stale_store_path);
+        // 步骤1：系统已知有可用替代版本，但不能覆盖用户的显式选择。
+        let roots = WindowsStoreSearchRoots {
+            local_app_data: Some(local_app.clone()),
+            ..Default::default()
+        };
+        let err = resolve_codex_binary_with_roots(Some(&old_deleted.to_string_lossy()), &roots)
+            .expect_err("explicit stale Store path must not fall back");
+        assert!(err.contains("Custom `codex` path is not executable"));
 
         // Non-store invalid custom path still returns an explicit error (no silent fallback).
         let bad_custom = base.join("custom-tools").join("missing-codex.exe");
@@ -3329,27 +3335,14 @@ HKEY_CURRENT_USER\Software\Classes\Local Settings\Software\Microsoft\Windows\Cur
         )
         .expect_err("non-store invalid custom path must still fail");
         assert!(err.contains("Custom `codex` path is not executable"));
-
-        // If ALL Store versions are removed, stale Store path returns a clear actionable error.
-        let _ = fs::remove_file(&current_exe);
-        let missing_store_err =
-            resolve_codex_binary_with_roots(Some(&old_deleted.to_string_lossy()), &empty_roots)
-                .expect_err("deleted Store path with no replacement should fail");
-        assert!(missing_store_err.contains("Microsoft Store"));
-
-        let _ = fs::remove_dir_all(&base);
     }
 
     #[cfg(unix)]
     #[test]
-    fn fetch_live_quota_recovers_from_deleted_or_broken_store_path() {
+    fn fetch_live_quota_honors_explicit_store_path_even_when_it_fails() {
         use std::os::unix::fs::PermissionsExt;
 
-        let base = env::temp_dir().join(format!(
-            "tokenbar-codex-fetch-retry-test-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&base);
+        let base = crate::workspace_test_dir("tokenbar-codex-fetch-retry-test-");
         let bin_root = base.join("OpenAI").join("Codex").join("bin");
         let old_path = bin_root.join("0.112.0").join("codex.exe");
         let new_path = bin_root.join("0.115.0").join("codex.exe");
@@ -3367,34 +3360,52 @@ printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"rateLimitsByLimitId":{"codex":
         fs::write(&new_path, working_script).unwrap();
         fs::set_permissions(&new_path, fs::Permissions::from_mode(0o755)).unwrap();
 
-        // Scenario A: Saved old Store path was deleted by update -> resolves new sibling and succeeds.
-        let snap_a = fetch_live_quota(Some(&old_path.to_string_lossy()), Duration::from_secs(5))
-            .expect("fetch_live_quota should recover from deleted Store path");
-        assert_eq!(snap_a.provider, "codex");
-        assert_eq!(snap_a.cli_version.as_deref(), Some("0.115.0"));
-        assert_eq!(snap_a.account.as_deref(), Some("store@example.com"));
-        assert_eq!(snap_a.agy_binary, new_path.to_string_lossy());
-        assert_eq!(snap_a.groups.len(), 1);
-        assert_eq!(snap_a.groups[0].weekly.as_ref().unwrap().remaining_percent, 75.0);
+        // 步骤1：旧显式路径不存在，实际查询必须拒绝，不能选择旁边的可用 CLI。
+        let mut auth = AuthEvidence::default();
+        let err = fetch_live_quota(
+            Some(&old_path.to_string_lossy()),
+            Duration::from_secs(5),
+            &mut auth,
+        )
+        .unwrap_err();
+        assert!(err.contains("Custom `codex` path is not executable"));
 
-        // Scenario B: Saved old Store path still exists as a broken stub -> retries once with new version.
+        // 步骤2：路径存在但启动失败，仍不静默更换 CLI。
         fs::create_dir_all(old_path.parent().unwrap()).unwrap();
-        fs::write(&old_path, "#!/bin/sh\necho 'stale binary error' >&2\nexit 1\n").unwrap();
+        fs::write(
+            &old_path,
+            "#!/bin/sh\necho 'stale binary error' >&2\nexit 1\n",
+        )
+        .unwrap();
         fs::set_permissions(&old_path, fs::Permissions::from_mode(0o755)).unwrap();
+        let err = fetch_live_quota(
+            Some(&old_path.to_string_lossy()),
+            Duration::from_secs(5),
+            &mut auth,
+        )
+        .unwrap_err();
+        assert!(err.contains("stale binary error"), "{err}");
 
-        let snap_b = fetch_live_quota(Some(&old_path.to_string_lossy()), Duration::from_secs(5))
-            .expect("fetch_live_quota should retry once with detected Store sibling on early exit");
-        assert_eq!(snap_b.agy_binary, new_path.to_string_lossy());
-        assert_eq!(snap_b.cli_version.as_deref(), Some("0.115.0"));
-
-        let _ = fs::remove_dir_all(&base);
+        // 步骤3：用户显式改为新路径后，重检才允许读取新路径及其账号证据。
+        let snap = fetch_live_quota(
+            Some(&new_path.to_string_lossy()),
+            Duration::from_secs(5),
+            &mut auth,
+        )
+        .expect("rechecking the revised path should return quota");
+        assert_eq!(snap.agy_binary, new_path.to_string_lossy());
+        assert_eq!(
+            snap.groups[0].weekly.as_ref().unwrap().remaining_percent,
+            75.0
+        );
+        assert!(auth.scope.is_some());
     }
 
     #[test]
     #[ignore = "requires local official codex CLI installation"]
     fn live_smoke_fetch_and_scan_codex() {
         let bin = find_codex_binary(None).expect("local codex binary should be found");
-        let snap = fetch_live_quota(None, Duration::from_secs(15))
+        let snap = fetch_live_quota(None, Duration::from_secs(15), &mut AuthEvidence::default())
             .expect("live codex app-server quota fetch should succeed");
         assert_eq!(snap.provider, "codex");
         assert_eq!(snap.source, "official-codex-app-server");

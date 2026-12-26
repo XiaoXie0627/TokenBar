@@ -1,3 +1,4 @@
+use crate::provider_state::{AuthEvidence, ReadFailure};
 use crate::pty_quota::{QuotaGroup, QuotaSnapshot, QuotaWindow};
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use regex::Regex;
@@ -1167,12 +1168,13 @@ fn is_non_quota_section_start(line: &str) -> bool {
 }
 
 fn is_logged_out_message(text: &str) -> bool {
+    if !matches!(ReadFailure::from_diagnostic(text), ReadFailure::Other) {
+        return false;
+    }
     let lower = text.to_ascii_lowercase();
     lower.contains("not logged in")
         || lower.contains("not signed in")
         || lower.contains("please run /login")
-        || lower.contains("claude auth login")
-        || lower.contains("authentication required")
 }
 
 fn is_api_key_usage_message(text: &str) -> bool {
@@ -1373,6 +1375,9 @@ fn build_snapshot(
     groups: Vec<QuotaGroup>,
 ) -> QuotaSnapshot {
     QuotaSnapshot {
+        billing: groups
+            .is_empty()
+            .then_some(crate::provider_state::BillingKind::ApiKey),
         provider: "claude".to_string(),
         source: "official-claude-cli".to_string(),
         agy_binary: claude_display.to_string(),
@@ -1441,7 +1446,11 @@ fn assemble_quota_snapshot_from_outputs(
         .and_then(|r| r.result.as_deref())
         .unwrap_or(usage_raw_stdout);
 
-    if is_logged_out_message(result_text) || is_logged_out_message(usage_stderr) {
+    let diagnostic = format!("{result_text} {usage_stderr}");
+    if let Some(reason) = ReadFailure::safe_transport_message(&diagnostic) {
+        return Err(format!("Official `claude /usage` request failed: {reason}"));
+    }
+    if is_logged_out_message(&diagnostic) {
         return Err("Not logged in to Claude Code CLI. Run `claude auth login`.".to_string());
     }
 
@@ -1520,6 +1529,7 @@ fn assemble_quota_snapshot_from_outputs(
 pub fn fetch_live_quota(
     custom_path: Option<&str>,
     timeout: Duration,
+    evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
     let claude_path = find_claude_binary(custom_path)?;
     let claude_display = claude_path.to_string_lossy().into_owned();
@@ -1555,7 +1565,7 @@ pub fn fetch_live_quota(
         .and_then(|out| parse_cli_version(&out.stdout))
     });
 
-    // Step A: `claude auth status` (~0.14s)
+    // 步骤1：向官方 CLI 读取登录状态；只把可信账号元数据保留给后续读取结果。
     let step_a_timeout = overall_deadline
         .saturating_duration_since(Instant::now())
         .min(Duration::from_secs(10));
@@ -1576,10 +1586,12 @@ pub fn fetch_live_quota(
 
     if let Some(ref auth) = auth_status {
         if auth.logged_in == Some(false) {
+            evidence.signed_out();
             let _ = version_handle.join();
             return Err("Not logged in to Claude Code CLI. Run `claude auth login`.".to_string());
         }
         if is_api_key_auth(auth) {
+            evidence.not_required();
             let cli_version = version_handle.join().ok().flatten();
             let account = non_empty_trimmed(auth.email.as_deref())
                 .or_else(|| non_empty_trimmed(auth.org_name.as_deref()));
@@ -1592,10 +1604,17 @@ pub fn fetch_live_quota(
                 Vec::new(),
             ));
         }
+        if auth.logged_in == Some(true) {
+            evidence.signed_in(auth.email.as_deref());
+        }
     } else if !auth_out.success {
         let combined = strip_ansi(&format!("{} {}", auth_out.stdout, auth_out.stderr));
         if is_logged_out_message(&combined) {
+            evidence.signed_out();
             return Err("Not logged in to Claude Code CLI. Run `claude auth login`.".to_string());
+        }
+        if let Some(reason) = ReadFailure::safe_transport_message(&combined) {
+            return Err(format!("`claude auth status` request failed: {reason}"));
         }
         // If an older CLI doesn't support `auth status`, fall through gracefully to `/usage`.
         let lower = combined.to_ascii_lowercase();
@@ -1613,7 +1632,7 @@ pub fn fetch_live_quota(
         }
     }
 
-    // Step B: `claude -p "/usage" --output-format json --no-session-persistence --strict-mcp-config --setting-sources ""`
+    // 步骤2：用剩余预算查询 /usage；失败时保留上一步的认证证据。
     // Note: intentionally NEVER passes `--bare`, which disables built-in CLI login session loading.
     let step_b_timeout = overall_deadline.saturating_duration_since(Instant::now());
     if step_b_timeout.is_zero() {
@@ -1638,6 +1657,15 @@ pub fn fetch_live_quota(
         &proxy_plan,
     )?;
 
+    // 步骤3：仅兼容没有 auth status 的旧版本提示；不以额度失败覆盖已知会话。
+    if auth_status.is_none() {
+        let result = parse_usage_cli_response(&usage_out.stdout)
+            .and_then(|r| r.result)
+            .unwrap_or_else(|| usage_out.stdout.clone());
+        if is_logged_out_message(&format!("{result} {}", usage_out.stderr)) {
+            evidence.signed_out();
+        }
+    }
     let cli_version = version_handle.join().ok().flatten();
     let local_tz = detect_local_iana_tz();
 
@@ -2656,7 +2684,7 @@ Extra usage: 50% used ($25.00 / $50.00) · resets Jan 1
         let bin = find_claude_binary(None).expect("local claude binary should be found");
         println!("Found claude binary: {}", bin.display());
 
-        let snap = fetch_live_quota(None, Duration::from_secs(20))
+        let snap = fetch_live_quota(None, Duration::from_secs(20), &mut AuthEvidence::default())
             .expect("live fetch_live_quota should succeed");
         println!(
             "Live snapshot: provider={}, source={}, version={:?}, plan={:?}, groups={}",

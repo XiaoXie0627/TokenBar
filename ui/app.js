@@ -17,22 +17,6 @@
     "doubaowork",
     "dsh",
   ];
-  const LOCAL_TOKEN_PROVIDERS = new Set([
-    "codebuddy",
-    "qoder",
-    "trae",
-    "commandcode",
-    "workbuddy",
-    "doubaowork",
-  ]);
-  const QUOTA_TRAY_PROVIDERS = [
-    "antigravity",
-    "codex",
-    "claude",
-    "grok",
-    "kimi",
-    "minimax",
-  ];
   const SETTINGS_TABS = ["general", "menubar", "clis"];
 
   // Monochrome template icons matching macOS native menu bar (`tray_render.rs`)
@@ -478,6 +462,8 @@
         "Tracked purely offline from ~/.codebuddy/projects (aligned with `/cost`) — input, output & cache breakdown on the right.",
       recheckBtn: "Re-check",
       cliNotFoundTitle: (name) => `${name} CLI not found`,
+      cliInvalidPathTitle: (name) => `${name} CLI path is unavailable`,
+      cliInvalidPathDesc: "Update the custom path in Settings or clear it to use automatic detection.",
       desktopMissing: (name) => `No local ${name} data found`,
       desktopGuide: (name) => `Open the ${name} desktop app and start a task, then check again. Leave TokenBar running during the task.`,
       srcWorkbuddy: "WorkBuddy",
@@ -1024,6 +1010,8 @@
         "纯离线解析 ~/.codebuddy/projects 会话日志（对齐 `/cost` 口径），按天与模型汇总输入、输出及缓存用量。",
       recheckBtn: "重新检查",
       cliNotFoundTitle: (name) => `未检测到 ${name} CLI`,
+      cliInvalidPathTitle: (name) => `${name} CLI 的自定义路径不可用`,
+      cliInvalidPathDesc: "请在设置中修改自定义路径，或清空路径以恢复自动检测。",
       desktopMissing: (name) => `未检测到${name}本地数据`,
       desktopGuide: (name) => `请保持 TokenBar 运行，在${name}桌面端发起任务后重新检测。`,
       srcWorkbuddy: "WorkBuddy",
@@ -1607,6 +1595,7 @@
     lastPoolsRenderKey: "",
     lastLeaderRenderKey: "",
     lastGaugePct: null,
+    lastGaugeScope: null,
     gaugeAnimFrame: null,
     gaugeTickFrame: null,
     prevGaugeThumbRect: null,
@@ -2187,13 +2176,13 @@
     }
     const startedAt = Date.now();
     try {
-      await handleManualRefresh();
+      await handleManualRefresh(pid);
       const latest = await invoke("get_state");
       if (latest) {
         renderAll(latest);
       }
       const pState = getProviderState(latest || state.view, pid);
-      if (!pState?.detected_path) {
+      if (!isProviderAvailable(pState)) {
         const elapsed = Date.now() - startedAt;
         if (elapsed < 260) {
           await new Promise((r) => setTimeout(r, 260 - elapsed));
@@ -2266,9 +2255,7 @@
   }
 
   function getBalanceInfo(snap) {
-    if (!snap) return null;
-    const groups = snap.groups || [];
-    if (groups.length > 0) return null;
+    if (getSnapshotBilling(snap) !== "balance") return null;
     if (snap.balance) {
       const { recharge, bonus } = snap.balance;
       const wallets = [...recharge, ...bonus];
@@ -2281,42 +2268,41 @@
       };
     }
     const raw = String(snap.plan || "").trim();
-    const m = /^api\s*balance(?:\s*[·•:\-]\s*(.+))?$/i.exec(raw);
-    if (!m) return null;
-    return {
-      raw,
-      amount: (m[1] || "").trim(),
-    };
+    return { raw, amount: raw.replace(/^api balance\s*[·•:-]?\s*/i, "") };
   }
 
   function isBalanceMode(snap) {
     return !!getBalanceInfo(snap);
   }
 
-  function isAuthRequiredError(err) {
-    const s = String(err || "");
-    if (/proxy\s+authentication\s+required|\b407\b/i.test(s)) return false;
-    return /not logged in|not signed in|sign in|auth login|codex login|grok login|mmx auth|authentication required|not authenticated|login required|session expired|unauthorized/i.test(
-      s
-    );
+  function getQuotaTrayProviders(view = state.view) {
+    return PROVIDERS.filter((pid) => view?.providers?.[pid]?.capabilities?.percentage_quota);
+  }
+
+  function isProviderAvailable(pState) {
+    return ["cli_detected", "desktop_detected", "local_usage_only"].includes(pState?.availability);
+  }
+
+  function providerUnavailableTitle(pState, meta, dict) {
+    if (pState?.availability === "custom_path_invalid") return dict.cliInvalidPathTitle(meta.name);
+    return meta.desktop ? dict.desktopMissing(meta.name) : dict.cliNotFoundTitle(meta.name);
+  }
+
+  function providerUnavailableGuidance(pState, provider, meta, dict) {
+    return pState?.availability === "custom_path_invalid"
+      ? dict.cliInvalidPathDesc : getCliNotFoundGuidance(provider, meta, dict);
+  }
+
+  function isProviderSignedOut(pState) {
+    return pState?.availability === "cli_detected" && pState?.authentication === "signed_out";
   }
 
   function isProviderNeedsLogin(pState) {
-    return Boolean(
-      pState?.detected_path &&
-        pState?.last_error &&
-        isAuthRequiredError(pState.last_error)
-    );
+    return isProviderSignedOut(pState) && pState.billing !== "local_usage";
   }
 
   function isProviderQuotaStale(pState) {
-    if (!pState || !pState.snapshot || pState.refreshing || isProviderNeedsLogin(pState)) {
-      return false;
-    }
-    if (isLocalTokenOnlyMode(pState.snapshot) && !pState.last_error) {
-      return false;
-    }
-    return Boolean(pState.last_error || !pState.detected_path);
+    return Boolean(pState?.snapshot && !isProviderNeedsLogin(pState) && pState.read_status === "stale");
   }
 
   function getProviderStaleReason(pState, meta, dict) {
@@ -2387,32 +2373,20 @@
     }
   }
 
+  function getSnapshotBilling(snap) {
+    return snap ? getProviderState(state.view, snap.provider)?.billing : null;
+  }
+
   function isApiKeyMode(snap) {
-    if (!snap) return false;
-    const groups = snap.groups || [];
-    if (groups.length > 0) return false;
-    return /api\s*key|bedrock|vertex|foundry/i.test(String(snap.plan || ""));
+    return getSnapshotBilling(snap) === "api_key";
   }
 
   function isTeamNoPersonalQuota(snap) {
-    if (!snap) return false;
-    const groups = snap.groups || [];
-    if (groups.length > 0) return false;
-    return snap.provider === "grok" && /\bteam\b/i.test(String(snap.plan || ""));
+    return getSnapshotBilling(snap) === "no_personal_quota";
   }
 
   function isLocalTokenOnlyMode(snap) {
-    if (!snap) return false;
-    const groups = snap.groups || [];
-    if (groups.length > 0) return false;
-    return (
-      LOCAL_TOKEN_PROVIDERS.has(snap.provider) ||
-      snap.source === "official_codebuddy_cli_local" ||
-      snap.source === "official_qoder_cli_local" ||
-      snap.source === "official_trae_cli_local" ||
-      snap.source === "official_commandcode_cli_local" ||
-      snap.source === "official_dsh_cli_local"
-    );
+    return getSnapshotBilling(snap) === "local_usage";
   }
 
   function getLocalOnlyDesc(providerId, dict) {
@@ -3067,7 +3041,7 @@
       const pState = getProviderState(view, pid);
       const isSelected = pid === active;
       const isActiveCard = isSelected && !inSettings;
-      const detected = !!pState.detected_path;
+      const detected = isProviderAvailable(pState);
       const refreshing = !!pState.refreshing;
 
       btn.classList.toggle("active", isActiveCard);
@@ -3306,7 +3280,8 @@
     }
 
     const refresh = $("btn-refresh");
-    refresh.title = LOCAL_TOKEN_PROVIDERS.has(activePid)
+    refresh.title = pState?.capabilities?.local_usage &&
+      !pState.capabilities.percentage_quota && !pState.capabilities.account_balance
       ? dict.refreshLocal(meta.name) : dict.refreshTitle(meta.cliName);
     refresh.setAttribute("aria-label", refresh.title);
 
@@ -3329,7 +3304,7 @@
     const healthy =
       !pState?.last_error &&
       !pState?.refreshing &&
-      (!!pState?.detected_path || isLocalTokenOnlyMode(effectiveSnap));
+      isProviderAvailable(pState);
     const engineEl = $("tag-engine");
     engineEl.innerHTML = `<span class="tag-dot ${healthy ? "healthy" : ""}"></span><span class="tag-text">${escapeHtml(meta.engineBadge)}</span>`;
     engineEl.title = snap?.cli_version
@@ -3553,6 +3528,7 @@
   }
 
   function renderGaugeCard(view) {
+    // 步骤1：取消上一轮数字与刻度动画，避免旧回调修改新账号的节点。
     if (state.gaugeAnimFrame) {
       cancelAnimationFrame(state.gaugeAnimFrame);
       state.gaugeAnimFrame = null;
@@ -3603,7 +3579,7 @@
       `;
       wireCopyCmdButtons(card);
       const btn = $("btn-inline-check");
-      if (btn) btn.addEventListener("click", () => handleManualRefresh());
+      if (btn) btn.addEventListener("click", () => handleManualRefresh(activePid));
       return;
     }
 
@@ -3686,6 +3662,7 @@
           ${balanceAmountHtml}
           <span class="gauge-state-title">${escapeHtml(stateTitle)}</span>
           <p class="gauge-empty-sub">${escapeHtml(stateDesc)}</p>
+          ${isProviderSignedOut(pState) ? buildCopyCmdButtonHtml(meta.loginCmd, dict) : ""}
           <div class="gauge-state-actions">
             <button type="button" class="pill-btn-light pill-btn-sm" id="btn-inline-check" ${pState?.refreshing ? "disabled" : ""}>
               ${escapeHtml(pState?.refreshing ? dict.checkingBtn(meta.cliName) : dict.recheckBtn)}
@@ -3694,15 +3671,16 @@
         </div>
         ${staleFootHtml}
       `;
+      wireCopyCmdButtons(card);
       const btn = $("btn-inline-check");
       if (btn) btn.addEventListener("click", () => handleManualRefresh());
       return;
     }
 
     // Case 2: CLI not installed & no cached quota
-    if (!primary && !pState?.detected_path) {
+    if (!primary && !isProviderAvailable(pState)) {
       state.lastGaugePct = null;
-      const guidance = getCliNotFoundGuidance(activePid, meta, dict);
+      const guidance = providerUnavailableGuidance(pState, activePid, meta, dict);
       const installCmd = getProviderInstallCmd(meta);
       const showNotFoundFeedback =
         state.recheckNotFoundPid === activePid && Date.now() < state.recheckNotFoundUntil;
@@ -3723,7 +3701,7 @@
               <path d="M5.6 7.5l2 1.8-2 1.8M9.5 11.1h2.8" stroke="#FF4522" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </span>
-          <span class="gauge-state-title">${escapeHtml(meta.desktop ? dict.desktopMissing(meta.name) : dict.cliNotFoundTitle(meta.name))}</span>
+          <span class="gauge-state-title">${escapeHtml(providerUnavailableTitle(pState, meta, dict))}</span>
           <p class="gauge-empty-sub">${escapeHtml(guidance)}</p>
           ${buildCopyCmdButtonHtml(installCmd, dict)}
           <div class="gauge-state-actions">
@@ -3822,7 +3800,9 @@
     const pct = win ? clampPct(win.remaining_percent) : 0;
     const resetText = formatWindowResetText(win);
 
-    const prevPct = state.lastGaugePct;
+    // 步骤2：只有同一提供方、同一账号代际可继承动画起点；换号首帧直接使用新值。
+    const scope = `${activePid}:${pState.scope_epoch}`;
+    const prevPct = scope === state.lastGaugeScope ? state.lastGaugePct : null;
     const shouldAnimateGauge =
       prevPct != null && Math.abs(pct - prevPct) >= 0.05 && !prefersReducedMotion();
 
@@ -3917,6 +3897,8 @@
         });
       });
     }
+    // 步骤3：数字和刻度已以同一范围渲染，保存本次起点供下次同账号刷新使用。
+    state.lastGaugeScope = scope;
     state.lastGaugePct = pct;
 
     card.querySelectorAll(".gauge-toggle-btn").forEach((btn) => {
@@ -3964,7 +3946,7 @@
       badgeText = String(snap?.plan || "Team").trim() || "Team";
     } else if (isLocalTokenOnlyMode(snap)) {
       badgeText = dict.obsidianLocalOnly;
-    } else if (!pState?.detected_path) {
+    } else if (!isProviderAvailable(pState)) {
       badgeText = dict.obsidianNotInstalled;
     }
 
@@ -4017,7 +3999,7 @@
             ? dict.obsidianTeamSub
             : isLocalTokenOnlyMode(snap)
               ? getLocalOnlySub(activePid, dict)
-              : !pState?.detected_path
+              : !isProviderAvailable(pState)
                 ? (meta.desktop ? dict.cliNotDetected : dict.obsidianNotInstalledSub)
                 : dict.obsidianReady;
       bodyHtml = `
@@ -5489,6 +5471,7 @@
       showNotFoundFeedback,
       pState?.detected_path || "",
       pState?.last_error || "",
+      pState?.availability, pState?.authentication, pState?.read_status, pState?.billing, pState?.scope_epoch,
       snap?.plan || "",
       snap?.balance,
       snap?.fetched_at || "",
@@ -5525,7 +5508,7 @@
         `;
         wireCopyCmdButtons(poolsCard);
         const btn = $("btn-models-check");
-        if (btn) btn.addEventListener("click", () => handleManualRefresh());
+        if (btn) btn.addEventListener("click", () => handleManualRefresh(activePid));
       } else if (balInfo || isApiKeyMode(snap) || isTeamNoPersonalQuota(snap) || isLocalTokenOnlyMode(snap)) {
         const isBalance = !!balInfo;
         const isTeam = isTeamNoPersonalQuota(snap);
@@ -5581,8 +5564,8 @@
             <span>${escapeHtml(stateDesc)}</span>
           </div>
         `;
-      } else if (!groups.length && !pState?.detected_path) {
-        const guidance = getCliNotFoundGuidance(activePid, meta, dict);
+      } else if (!groups.length && !isProviderAvailable(pState)) {
+        const guidance = providerUnavailableGuidance(pState, activePid, meta, dict);
         const installCmd = getProviderInstallCmd(meta);
         const recheckLabel = pState?.refreshing
           ? dict.recheckingCliBtn
@@ -5595,7 +5578,7 @@
             <span class="chip-muted">${escapeHtml(meta.cliName)}</span>
           </div>
           <div class="inline-state-box">
-            <span class="gauge-state-title">${escapeHtml(meta.desktop ? dict.desktopMissing(meta.name) : dict.cliNotFoundTitle(meta.name))}</span>
+            <span class="gauge-state-title">${escapeHtml(providerUnavailableTitle(pState, meta, dict))}</span>
             <span>${escapeHtml(guidance)}</span>
             ${buildCopyCmdButtonHtml(installCmd, dict)}
             <div class="gauge-state-actions">
@@ -6012,9 +5995,11 @@
       };
     }
     if (chosen) {
+      const stale = isProviderQuotaStale(pState);
       return {
         label: chosen.label,
-        value: `${Math.round(clampPct(chosen.pct))}%`,
+        value: `${Math.round(clampPct(chosen.pct))}%${stale ? "*" : ""}`,
+        staleTitle: stale ? formatStaleGaugeFootText(pState, t()) : "",
         placeholder: false,
       };
     }
@@ -6026,6 +6011,7 @@
   }
 
   function renderTrayPreview(view = state.view) {
+    // 步骤1：从当前设置草稿确定可见来源和指标，不写回实际托盘。
     const strip = $("tray-preview-strip");
     if (!strip || !view) return;
     const s = view.settings || {};
@@ -6033,7 +6019,7 @@
     const showQuota = s.show_tray_title !== false;
     const showTokens = !!s.show_tray_tokens;
     const pinnedTrayProvs = (Array.isArray(s.tray_quota_providers) ? s.tray_quota_providers : [])
-      .filter((pid) => QUOTA_TRAY_PROVIDERS.includes(pid) && !hiddenProvs.includes(pid));
+      .filter((pid) => getQuotaTrayProviders().includes(pid) && !hiddenProvs.includes(pid));
     const trayMetric =
       s.tray_quota_metric === "session" || s.tray_quota_metric === "lowest"
         ? s.tray_quota_metric
@@ -6042,15 +6028,16 @@
     let previewProvs = [];
     if (showQuota) {
       if (pinnedTrayProvs.length > 0) {
-        previewProvs = QUOTA_TRAY_PROVIDERS.filter((pid) => pinnedTrayProvs.includes(pid));
+        previewProvs = getQuotaTrayProviders().filter((pid) => pinnedTrayProvs.includes(pid));
       } else {
         const active = getActiveProvider(view);
-        if (QUOTA_TRAY_PROVIDERS.includes(active) && !hiddenProvs.includes(active)) {
+        if (getQuotaTrayProviders().includes(active) && !hiddenProvs.includes(active)) {
           previewProvs = [active];
         }
       }
     }
 
+    // 步骤2：独立读取今日用量；额度失效不能隐藏本地统计。
     const allTokenReport = state.tokenCache.get("all");
     const rawTodayTokens = allTokenReport?.today?.totals?.total_tokens;
     const hasLiveTokens = typeof rawTodayTokens === "number";
@@ -6060,13 +6047,14 @@
         ? "120万"
         : "1.2M";
 
+    // 步骤3：逐项消费带可信标记的预览值，保留各平台的显示上限。
     if (IS_LINUX) {
       const items = [];
       for (const pid of previewProvs.slice(0, 3)) {
-        const { value } = selectTrayPreviewQuota(pid, view, trayMetric);
+        const { value, staleTitle } = selectTrayPreviewQuota(pid, view, trayMetric);
         if (!pinnedTrayProvs.length && value === "—") continue;
         const name = { claude: "Claude", kimi: "Kimi" }[pid] || getProviderMeta(pid).name;
-        items.push(`<span data-preview-provider="${pid}">${escapeHtml(name)} ${escapeHtml(value)}</span>`);
+        items.push(`<span data-preview-provider="${pid}" title="${escapeHtml(staleTitle || "")}">${escapeHtml(name)} ${escapeHtml(value)}</span>`);
       }
       if (showTokens) {
         items.push(`<span data-preview-tokens="true">${hasLiveTokens ? escapeHtml(tokenText) : "…"}</span>`);
@@ -6090,7 +6078,7 @@
         const q = selectTrayPreviewQuota(pid, view, trayMetric);
         const iconSvg = TRAY_PREVIEW_ICONS[pid] || TRAY_PREVIEW_ICONS.tokenbar;
         parts.push(
-          `<span class="tray-preview-item" data-preview-provider="${escapeHtml(pid)}"><span class="tray-preview-icon">${iconSvg}</span><span class="tray-preview-stack"><span class="tray-preview-k">${escapeHtml(q.label)}</span><span class="tray-preview-v${q.placeholder ? " is-placeholder" : ""}">${escapeHtml(q.value)}</span></span></span>`
+          `<span class="tray-preview-item" data-preview-provider="${escapeHtml(pid)}" title="${escapeHtml(q.staleTitle || "")}"><span class="tray-preview-icon">${iconSvg}</span><span class="tray-preview-stack"><span class="tray-preview-k">${escapeHtml(q.label)}</span><span class="tray-preview-v${q.placeholder ? " is-placeholder" : ""}">${escapeHtml(q.value)}</span></span></span>`
         );
       });
       if (showTokens) {
@@ -6185,14 +6173,14 @@
     // Tab 2: Menu Bar
     const hiddenProvs = getHiddenProviders(view);
     const visibleProvs = getVisibleProviders(view);
-    const availableQuotaProvs = QUOTA_TRAY_PROVIDERS.filter(
+    const availableQuotaProvs = getQuotaTrayProviders().filter(
       (pid) => !hiddenProvs.includes(pid)
     );
 
     const showQuota = s.show_tray_title !== false;
     const showTokens = !!s.show_tray_tokens;
     const pinnedTrayProvs = (Array.isArray(s.tray_quota_providers) ? s.tray_quota_providers : [])
-      .filter((pid) => QUOTA_TRAY_PROVIDERS.includes(pid) && !hiddenProvs.includes(pid));
+      .filter((pid) => getQuotaTrayProviders().includes(pid) && !hiddenProvs.includes(pid));
     if (pinnedTrayProvs.length > 0) {
       state.lastCustomTrayProviders = [...pinnedTrayProvs];
     }
@@ -6289,7 +6277,7 @@
 
     const uninstalledVisible = visibleProvs.filter((pid) => {
       const pState = getProviderState(view, pid);
-      return !pState?.detected_path && !isLocalTokenOnlyMode(pState?.snapshot);
+      return !isProviderAvailable(pState);
     });
     const hideUninstBtn = $("btn-hide-uninstalled");
     if (hideUninstBtn) {
@@ -6797,9 +6785,25 @@
     }, 190);
   }
 
+  function isRevokedQuotaAlert(item) {
+    const current = state.view?.providers?.[item.provider];
+    return current?.read_status !== "fresh" || current.scope_epoch !== item.scope_epoch || current.reading_id !== item.reading_id;
+  }
+
+  function revokeQuotaToasts() {
+    // 步骤1：视图标旧或确认了新读数后，立即撤下已经显示的旧提醒，不保留退场动画。
+    for (const el of $("toast-stack")?.querySelectorAll(".toast-item") || []) {
+      if (el._quotaAlert && isRevokedQuotaAlert(el._quotaAlert)) {
+        clearTimeout(el._dismissTimer);
+        el.remove();
+      }
+    }
+  }
+
   function pushQuotaToast(item, isTest) {
     const stack = $("toast-stack");
-    if (!stack || !item) return;
+    // 步骤1：动画错峰或跨 IPC 迟到的提醒，真正进栈前再核对代际。
+    if (!stack || !item || (!isTest && isRevokedQuotaAlert(item))) return;
 
     while (stack.children.length >= MAX_VISIBLE_TOASTS) {
       dismissToast(stack.firstElementChild);
@@ -6833,6 +6837,8 @@
 
     const el = document.createElement("div");
     el.className = `toast-item ${isCritical ? "severity-critical" : "severity-warning"}`;
+    // 步骤2：仅真实提醒关联原始条目，视图更新时复用同一判定，无须从 DOM 还原代际。
+    if (!isTest) el._quotaAlert = item;
     el.setAttribute("role", "status");
     el.style.setProperty("--toast-duration", `${TOAST_DURATION_MS}ms`);
 
@@ -6903,6 +6909,7 @@
       }
     });
 
+    // 步骤3：插入后启动倒计时，悬停期间暂停。
     stack.appendChild(el);
     if (!el.matches(":hover")) {
       startTimer();
@@ -7111,7 +7118,7 @@
       );
       const suppressProviderError =
         isProviderNeedsLogin(pState) ||
-        (!primary && !hasModeCard && !pState?.detected_path);
+        (!primary && !hasModeCard && !isProviderAvailable(pState));
 
       if (pState?.last_error && !suppressProviderError) {
         candidates.push({
@@ -7194,6 +7201,8 @@
       !!pState?.refreshing,
       pState?.detected_path || "",
       pState?.last_error || "",
+      pState?.availability, pState?.authentication, pState?.read_status, pState?.billing, pState?.scope_epoch,
+      pState?.snapshot?.balance,
       pState?.snapshot?.fetched_at || "",
       pState?.snapshot?.plan || "",
       pState?.snapshot?.groups || null,
@@ -7241,9 +7250,12 @@
   }
 
   function renderAll(rawView) {
+    // 额度失效事件先到时，丢弃仍携带旧额度的异步响应。
+    if (rawView?.quota_revision < state.view?.quota_revision) return;
     const view = overlayPendingSettings(rawView);
     const prevActive = state.view ? getActiveProvider(state.view) : null;
     state.view = view;
+    revokeQuotaToasts();
     syncCooldownTimers(view);
     const activePid = getActiveProvider(view);
     const providerSwitched = !!(prevActive && prevActive !== activePid);
@@ -9710,8 +9722,8 @@
     return state.saveQueue;
   }
 
-  async function handleManualRefresh() {
-    const activePid = getActiveProvider();
+  async function handleManualRefresh(activePid = getActiveProvider()) {
+    // 步骤1：清除本次重检的错误提示并并行刷新离线统计。
     state.uiError = null;
     state.dismissedErrors.delete("ui");
     state.dismissedErrors.delete("token");
@@ -9726,6 +9738,7 @@
       loadModelSpeedBadges(true);
     }
     try {
+      // 步骤2：只发起官方重检，等待 Rust 广播可信额度，命令失败则更新错误栏。
       await invoke("refresh_quota", { provider: activePid, force: true });
     } catch (err) {
       state.uiError = t().refreshFailed(err);
@@ -10199,7 +10212,7 @@
     const pickDefaultCustomTrayProviders = () => {
       if (!state.view) return [];
       const hiddenProvs = getHiddenProviders(state.view);
-      const available = QUOTA_TRAY_PROVIDERS.filter(
+      const available = getQuotaTrayProviders().filter(
         (pid) => !hiddenProvs.includes(pid)
       );
       if (!available.length) return [];
@@ -10249,20 +10262,20 @@
         btn.addEventListener("click", async () => {
           if (!state.view) return;
           const tp = btn.dataset.trayProvider;
-          if (!tp || !QUOTA_TRAY_PROVIDERS.includes(tp)) return;
+          if (!tp || !getQuotaTrayProviders().includes(tp)) return;
           const s = state.view.settings || {};
           const hiddenProvs = getHiddenProviders(state.view);
           if (hiddenProvs.includes(tp)) return;
           const currentPinned = (
             Array.isArray(s.tray_quota_providers) ? s.tray_quota_providers : []
-          ).filter((pid) => QUOTA_TRAY_PROVIDERS.includes(pid) && !hiddenProvs.includes(pid));
+          ).filter((pid) => getQuotaTrayProviders().includes(pid) && !hiddenProvs.includes(pid));
 
           let nextPinned;
           if (currentPinned.includes(tp)) {
             if (currentPinned.length <= 1) return;
             nextPinned = currentPinned.filter((id) => id !== tp);
           } else {
-            nextPinned = QUOTA_TRAY_PROVIDERS.filter(
+            nextPinned = getQuotaTrayProviders().filter(
               (id) => id === tp || currentPinned.includes(id)
             );
           }
@@ -10320,7 +10333,7 @@
         const visible = getVisibleProviders(state.view);
         const uninstalled = visible.filter((pid) => {
           const pState = getProviderState(state.view, pid);
-          return !pState?.detected_path && !isLocalTokenOnlyMode(pState?.snapshot);
+          return !isProviderAvailable(pState);
         });
         if (!uninstalled.length || visible.length <= uninstalled.length) return;
         uninstalled.forEach((pid) => hidden.add(pid));
@@ -10436,8 +10449,7 @@
         try {
           const updatedView = await invoke("set_launch_at_login", { enabled: targetEnabled });
           if (updatedView) {
-            state.view = overlayPendingSettings(updatedView);
-            renderAll(state.view);
+            renderAll(updatedView);
           }
         } catch (err) {
           state.uiError = t().launchAtLoginFailed(err);
@@ -10633,18 +10645,28 @@
     });
 
     await listen("quota-state-updated", (event) => {
-      if (event && event.payload) {
-        state.receivedLiveStateEvent = true;
-        // Ignore superseded provider-switch events while a newer switch is in flight
-        if (
-          state.pendingProviderTarget &&
-          event.payload.active_provider &&
-          event.payload.active_provider !== state.pendingProviderTarget
-        ) {
-          return;
+      const incoming = event?.payload;
+      if (!incoming) return;
+      state.receivedLiveStateEvent = true;
+      const target = state.pendingProviderTarget;
+      if (target && incoming.active_provider && incoming.active_provider !== target) {
+        // 步骤1：保留用户刚选的提供方，但不能连同旧切换结果一起忽略更新的额度失效。
+        if (state.view && incoming.quota_revision > state.view.quota_revision) {
+          const active = getProviderState(incoming, target);
+          renderAll({
+            ...state.view,
+            quota_revision: incoming.quota_revision,
+            providers: incoming.providers,
+            snapshot: active.snapshot,
+            refreshing: active.refreshing,
+            last_error: active.last_error,
+            cooldown_remaining_secs: active.cooldown_remaining_secs,
+          });
         }
-        renderAll(event.payload);
+        return;
       }
+      // 步骤2：没有切换冲突时，按正常顺序消费 Rust 的当前视图。
+      renderAll(incoming);
     });
 
     await listen("quota-alert", (event) => {

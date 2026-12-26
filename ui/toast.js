@@ -7,6 +7,7 @@
   let dismissTimer = null;
   let remainingMs = AUTO_DISMISS_MS;
   let startedAt = Date.now();
+  let latestSeq = 0;
   let activeSeq = null;
   let revealingSeq = null;
   let isActive = false;
@@ -155,6 +156,7 @@
     const isCritical = primary.severity === "critical";
 
     const root = $("desktop-toast");
+    root.style.visibility = "";
     root.classList.toggle("severity-critical", isCritical);
     root.classList.toggle("severity-warning", !isCritical);
 
@@ -223,10 +225,16 @@
   }
 
   async function presentAlert(payload) {
+    // 步骤1：先过滤过期或已撤回的提醒，再应用外观和内容。
+    if (typeof payload?.seq === "number") {
+      if (payload.seq <= latestSeq) return;
+      latestSeq = payload.seq;
+    }
     if (payload) {
       applyToastTheme(payload.theme, payload.resolved_theme);
     }
     if (!renderAlert(payload)) return;
+    // 步骤2：等待绘制后复核活动序号，撤销或替换的提醒不能请求显示。
     const seq = activeSeq;
     revealingSeq = seq;
     await waitForPaintOrTimeout(50);
@@ -235,6 +243,7 @@
       return;
     }
     try {
+      // 步骤3：由原生窗口再次校验同一序号，完成后只释放本轮显示标记。
       await invoke("show_alert_toast_window", { seq });
     } catch (_) {
       // Ignore transient IPC errors during window lifecycle transitions.
@@ -279,10 +288,10 @@
       }
     }
 
-    await listen("quota-state-updated", (event) => {
+    await listen("appearance-updated", (event) => {
       const payload = event?.payload;
       if (!payload) return;
-      const pref = payload.settings?.theme;
+      const pref = payload.theme;
       if (pref || payload.resolved_theme) {
         applyToastTheme(pref, payload.resolved_theme);
       }
@@ -295,10 +304,13 @@
 
     await listen("quota-alert-toast-hide", (event) => {
       const hideSeq = event?.payload?.seq;
-      if (typeof hideSeq === "number" && activeSeq !== null && hideSeq !== activeSeq) {
-        return;
+      if (typeof hideSeq === "number") {
+        latestSeq = Math.max(latestSeq, hideSeq);
+        if (activeSeq !== null && hideSeq < activeSeq) return;
       }
       deactivate();
+      $("desktop-toast").style.visibility = "hidden";
+      $("dt-pct").textContent = "";
     });
 
     await listen("quota-alert-toast", async (event) => {

@@ -476,6 +476,7 @@ pub fn fetch_codebuddy_quota(
     };
 
     Ok(QuotaSnapshot {
+        billing: None,
         provider: "codebuddy".to_string(),
         source: CODEBUDDY_LOCAL_SOURCE.to_string(),
         agy_binary: binary_display,

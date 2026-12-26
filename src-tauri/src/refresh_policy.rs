@@ -264,6 +264,7 @@ mod tests {
 
     fn make_snap(five_hour_pct: f64, weekly_pct: f64, resets_in: &str) -> QuotaSnapshot {
         QuotaSnapshot {
+            billing: None,
             provider: "antigravity".to_string(),
             source: "official_agy_cli_usage".to_string(),
             agy_binary: "/bin/agy".to_string(),

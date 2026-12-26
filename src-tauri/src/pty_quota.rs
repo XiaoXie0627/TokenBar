@@ -1,3 +1,4 @@
+use crate::provider_state::{AuthEvidence, ReadFailure};
 use chrono::{DateTime, Datelike, Utc};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use regex::Regex;
@@ -77,6 +78,8 @@ pub struct QuotaSnapshot {
     pub cli_version: Option<String>,
     pub account: Option<String>,
     pub plan: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing: Option<crate::provider_state::BillingKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub balance: Option<AccountBalance>,
     pub fetched_at: String,
@@ -329,11 +332,7 @@ pub fn run_statusline_capture_if_requested() -> bool {
     }
 
     if let Ok(json) = serde_json::to_string(&merged) {
-        let tmp = out_path.with_extension(format!("tmp.{}", std::process::id()));
-        if fs::write(&tmp, &json).is_ok() && fs::rename(&tmp, &out_path).is_err() {
-            let _ = fs::write(&out_path, &json);
-            let _ = fs::remove_file(&tmp);
-        }
+        let _ = crate::storage::write_atomic_bytes(&out_path, json.as_bytes());
     }
     true
 }
@@ -383,7 +382,9 @@ struct TempFileGuard(PathBuf);
 
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if self.0.is_file() {
+            let _ = trash::delete(&self.0);
+        }
     }
 }
 
@@ -598,6 +599,7 @@ pub fn parse_usage_screen(
     }
 
     Ok(QuotaSnapshot {
+        billing: None,
         provider: "antigravity".to_string(),
         source: "official_agy_cli_usage".to_string(),
         agy_binary: agy_binary.to_string(),
@@ -694,8 +696,9 @@ fn pump_vt_until<F>(
     mut predicate: F,
 ) -> bool
 where
-    F: FnMut(&str) -> bool,
+    F: FnMut(&str, bool) -> bool,
 {
+    // 步骤1：处理终端输出并回复查询，只有读端关闭才把这一帧标为终态。
     while Instant::now() < deadline {
         let wait = deadline
             .saturating_duration_since(Instant::now())
@@ -706,14 +709,17 @@ where
                 vt.process(&bytes);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return predicate(&vt.screen().contents(), true)
+            }
         }
         let screen = vt.screen().contents();
-        if predicate(&screen) {
+        if predicate(&screen, false) {
             return true;
         }
     }
-    predicate(&vt.screen().contents())
+    // 步骤2：等待截止仍可能有后续输出，不能把超时当作进程已退出。
+    predicate(&vt.screen().contents(), false)
 }
 
 /// Guard against `agy` startup race where "You are currently not signed in" briefly flashes
@@ -724,8 +730,9 @@ fn should_confirm_signed_out(
     now: Instant,
     first_seen: &mut Option<Instant>,
 ) -> bool {
-    let looks_signed_out =
-        screen.contains("You are currently not signed in") && !screen.contains("Signing in");
+    let looks_signed_out = screen.contains("You are currently not signed in")
+        && !screen.contains("Signing in")
+        && ReadFailure::from_diagnostic(screen) == ReadFailure::Other;
     if !looks_signed_out {
         *first_seen = None;
         return false;
@@ -802,7 +809,9 @@ pub(crate) fn parse_agy_usage_json(
     agy_binary: &str,
     cli_version: Option<String>,
     now_utc: DateTime<Utc>,
+    evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
+    // 步骤1：只从成功的官方响应提取账号，避免把错误正文当作认证证据。
     let val = extract_json_value(raw_stdout)
         .ok_or_else(|| "Unable to parse JSON from `agy usage --json`.".to_string())?;
     let status = val
@@ -823,6 +832,13 @@ pub(crate) fn parse_agy_usage_json(
         .pointer("/command/data")
         .filter(|v| v.is_object())
         .ok_or_else(|| "`agy usage --json` missing `command.data`.".to_string())?;
+    let account = ["/email", "/account/email", "/account"]
+        .iter()
+        .find_map(|path| non_empty_trimmed(data.pointer(path).and_then(Value::as_str)));
+    // 步骤2：先提交可信范围，再解析额度；空组或无效窗口触发 PTY 回退时不丢失换号证据。
+    if account.is_some() {
+        evidence.signed_in(account.as_deref());
+    }
     let raw_groups = data
         .get("groups")
         .and_then(Value::as_array)
@@ -945,11 +961,6 @@ pub(crate) fn parse_agy_usage_json(
         return Err("`agy usage --json` contained no valid quota windows.".to_string());
     }
 
-    let account = non_empty_trimmed(
-        data.get("account")
-            .or_else(|| data.get("email"))
-            .and_then(Value::as_str),
-    );
     let plan = non_empty_trimmed(
         data.get("plan_tier")
             .or_else(|| data.get("plan"))
@@ -957,6 +968,7 @@ pub(crate) fn parse_agy_usage_json(
     );
 
     Ok(QuotaSnapshot {
+        billing: None,
         provider: "antigravity".to_string(),
         source: "official_agy_cli_usage".to_string(),
         agy_binary: agy_binary.to_string(),
@@ -1174,6 +1186,7 @@ fn run_agy_headless_command(
 enum HeadlessUsageOutcome {
     Snapshot(QuotaSnapshot),
     AuthError(String),
+    RequestFailed(String),
     FallbackToPty,
 }
 
@@ -1188,13 +1201,10 @@ fn is_headless_auth_error(combined: &str) -> bool {
     {
         return false;
     }
-    lower.contains("not signed in")
-        || lower.contains("please sign in")
-        || lower.contains("sign in to")
-        || lower.contains("not authenticated")
-        || lower.contains("unauthenticated")
-        || lower.contains("authentication required")
-        || lower.contains("not logged in")
+    matches!(ReadFailure::from_diagnostic(&lower), ReadFailure::Other)
+        && (lower.contains("not signed in")
+            || lower.contains("not logged in")
+            || lower.contains("please sign in"))
 }
 
 fn try_fetch_headless_usage(
@@ -1202,10 +1212,11 @@ fn try_fetch_headless_usage(
     agy_display: &str,
     sandbox_dir: &Path,
     timeout: Duration,
+    evidence: &mut AuthEvidence,
 ) -> HeadlessUsageOutcome {
     let proxy_plan = crate::cli_proxy::resolve_cli_proxy_plan();
 
-    // Run `agy --version` concurrently with `agy usage --json` so version detection adds 0ms.
+    // 步骤1：在同一代理方案下并行查询版本和用量，版本失败不阻塞额度读取。
     let ver_path = agy_path.to_path_buf();
     let ver_sandbox = sandbox_dir.to_path_buf();
     let ver_proxy = proxy_plan.clone();
@@ -1223,6 +1234,7 @@ fn try_fetch_headless_usage(
         .and_then(|(_, out, _)| parse_agy_cli_version(&out))
     });
 
+    // 步骤2：用量命令无法完成时回退 PTY；成功响应先记录身份，即使随后发现额度缺失。
     let usage_timeout = timeout.min(Duration::from_secs(15));
     let Ok((_ok, stdout, stderr)) = run_agy_headless_command(
         agy_path,
@@ -1235,11 +1247,13 @@ fn try_fetch_headless_usage(
     };
 
     let cli_version = version_handle.join().ok().flatten();
-    if let Ok(snap) = parse_agy_usage_json(&stdout, agy_display, cli_version, Utc::now()) {
+    if let Ok(snap) = parse_agy_usage_json(&stdout, agy_display, cli_version, Utc::now(), evidence)
+    {
         return HeadlessUsageOutcome::Snapshot(snap);
     }
 
     let combined = format!("{stdout}\n{stderr}");
+    // 步骤3：明确退出、代理或超时单独交付；其余不支持或解析失败交给 PTY。
     if is_headless_auth_error(&combined) {
         return HeadlessUsageOutcome::AuthError(
             "`agy` is not signed in. Open Terminal and run `agy` to complete official sign-in."
@@ -1247,7 +1261,15 @@ fn try_fetch_headless_usage(
         );
     }
 
-    HeadlessUsageOutcome::FallbackToPty
+    match ReadFailure::from_diagnostic(&combined) {
+        ReadFailure::ProxyAuthentication => HeadlessUsageOutcome::RequestFailed(
+            "Antigravity: proxy authentication required.".into(),
+        ),
+        ReadFailure::Timeout => {
+            HeadlessUsageOutcome::RequestFailed("Antigravity usage request timed out.".into())
+        }
+        _ => HeadlessUsageOutcome::FallbackToPty,
+    }
 }
 
 /// Format a `cmd.exe /D /S /C` raw command line for invoking a `.cmd`/`.bat` wrapper on Windows.
@@ -1420,32 +1442,76 @@ impl Drop for ChildGuard {
 pub fn fetch_live_quota(
     custom_agy_path: Option<&str>,
     timeout: Duration,
+    evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
+    // 步骤1：只使用已配置或探测到的官方 CLI，在独立沙箱内查询。
     let agy_path = find_agy_binary(custom_agy_path)?;
-    let agy_display = agy_path.to_string_lossy().into_owned();
     let sandbox_dir = dirs::config_dir()
         .unwrap_or_else(env::temp_dir)
         .join("tokenbar")
         .join("pty-sandbox");
-    let _ = fs::create_dir_all(&sandbox_dir);
+    // 步骤2：把同一沙箱交给无头和 PTY 两条路径，不读取用户的凭据或历史日志。
+    fetch_agy_in(&agy_path, &sandbox_dir, timeout, evidence)
+}
+
+fn fetch_agy_in(
+    agy_path: &Path,
+    sandbox_dir: &Path,
+    timeout: Duration,
+    evidence: &mut AuthEvidence,
+) -> Result<QuotaSnapshot, String> {
+    // 步骤1：先尝试无头查询，命令不可用或无法解析有效额度时可回退 PTY。
+    let agy_display = agy_path.to_string_lossy().into_owned();
+    let _ = fs::create_dir_all(sandbox_dir);
 
     let overall_deadline = Instant::now() + timeout;
-    match try_fetch_headless_usage(&agy_path, &agy_display, &sandbox_dir, timeout) {
-        HeadlessUsageOutcome::Snapshot(snap) => return Ok(snap),
-        HeadlessUsageOutcome::AuthError(err) => return Err(err),
+    match try_fetch_headless_usage(agy_path, &agy_display, sandbox_dir, timeout, evidence) {
+        // 步骤2：成功时只提交本次官方身份；显示名称或缺失邮箱不会产生可靠范围。
+        HeadlessUsageOutcome::Snapshot(snap) => {
+            evidence.signed_in(snap.account.as_deref());
+            return Ok(snap);
+        }
+        HeadlessUsageOutcome::AuthError(err) => {
+            evidence.signed_out();
+            return Err(err);
+        }
+        HeadlessUsageOutcome::RequestFailed(err) => return Err(err),
         HeadlessUsageOutcome::FallbackToPty => {}
     }
 
+    // 步骤3：沿用无头查询的身份进入 PTY；不支持设置参数才重试简化入口。
     let pty_timeout = overall_deadline
         .saturating_duration_since(Instant::now())
         .max(Duration::from_secs(6).min(timeout));
 
-    match fetch_live_quota_once(&agy_path, &agy_display, &sandbox_dir, pty_timeout, true) {
+    match fetch_live_quota_once(
+        agy_path,
+        &agy_display,
+        sandbox_dir,
+        pty_timeout,
+        true,
+        evidence,
+    ) {
         Ok(snap) => Ok(snap),
-        Err(err) if err.contains("SETTINGS_FLAG_UNSUPPORTED") => {
-            fetch_live_quota_once(&agy_path, &agy_display, &sandbox_dir, pty_timeout, false)
-        }
+        Err(err) if err.contains("SETTINGS_FLAG_UNSUPPORTED") => fetch_live_quota_once(
+            agy_path,
+            &agy_display,
+            sandbox_dir,
+            pty_timeout,
+            false,
+            evidence,
+        ),
         Err(err) => Err(err),
+    }
+}
+
+fn record_agy_session(evidence: &mut AuthEvidence, account: Option<&str>) {
+    // 步骤1：交由认证域校验本次 CLI 字段；展示名或空值只能说明登录，不能确认范围。
+    let mut observed = AuthEvidence::default();
+    observed.signed_in(account);
+    // 步骤2：只允许可靠邮箱替换同次查询已确认的范围，不能让 PTY 展示名抹掉无头证据。
+    if observed.scope.is_some() || evidence.scope.is_none() {
+        *evidence = observed;
     }
 }
 
@@ -1455,6 +1521,7 @@ fn fetch_live_quota_once(
     sandbox_dir: &Path,
     timeout: Duration,
     with_statusline_capture: bool,
+    evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
     let pty_system = native_pty_system();
     let pair = pty_system
@@ -1472,7 +1539,7 @@ fn fetch_live_quota_once(
     let settings_file_path = sandbox_dir.join(format!("sl-cfg-{}-{}.json", std::process::id(), seq));
     let _settings_guard = if with_statusline_capture {
         if let Some(json) = build_statusline_settings_json(&capture_path) {
-            if fs::write(&settings_file_path, json).is_ok() {
+            if crate::storage::write_atomic_bytes(&settings_file_path, json.as_bytes()).is_ok() {
                 Some(TempFileGuard(settings_file_path.clone()))
             } else {
                 None
@@ -1546,7 +1613,7 @@ fn fetch_live_quota_once(
             &mut vt,
             &mut dsr_tail,
             startup_deadline,
-            |screen| {
+            |screen, _| {
                 is_prompt_ready(screen)
                     || screen.contains("Do you trust the contents")
                     || should_confirm_signed_out(
@@ -1585,7 +1652,7 @@ fn fetch_live_quota_once(
                 &mut vt,
                 &mut dsr_tail,
                 trust_deadline,
-                |screen| {
+                |screen, _| {
                     is_prompt_ready(screen)
                         || should_confirm_signed_out(
                             screen,
@@ -1605,8 +1672,14 @@ fn fetch_live_quota_once(
 
         let banner_screen = vt.screen().contents();
         if !is_prompt_ready(&banner_screen)
-            && banner_screen.to_lowercase().contains("not signed in")
+            && should_confirm_signed_out(
+                &banner_screen,
+                started_at,
+                Instant::now(),
+                &mut signed_out_first_seen,
+            )
         {
+            evidence.signed_out();
             return Err(
                 "`agy` is not signed in. Open Terminal and run `agy` to complete official sign-in."
                     .to_string(),
@@ -1629,13 +1702,34 @@ fn fetch_live_quota_once(
         let usage_deadline = overall_deadline.max(Instant::now() + Duration::from_secs(8));
         let retry_deadline =
             (Instant::now() + Duration::from_millis(USAGE_AUTOCOMPLETE_RETRY_MS)).min(usage_deadline);
+        // 步骤1：提示符就绪不保证已登录。两轮等待共用防抖计时，短暂提示或代理错误不算退出。
+        signed_out_first_seen = None;
+        let mut signed_out = false;
+        let mut usage_finished = |screen: &str, eof: bool| {
+            if quota_output_ready(screen) {
+                return true;
+            }
+            signed_out = should_confirm_signed_out(
+                screen,
+                started_at,
+                Instant::now(),
+                &mut signed_out_first_seen,
+            );
+            // 命令提交后的明确末行随 EOF 定格，不必再等防抖；启动残留与代理诊断仍不算退出。
+            if eof && signed_out_first_seen.is_some() {
+                signed_out |= screen.trim_end().lines().last().is_some_and(|line| {
+                    line.trim().trim_end_matches('.') == "You are currently not signed in"
+                });
+            }
+            signed_out
+        };
         let mut loaded = pump_vt_until(
             &rx,
             writer.as_mut(),
             &mut vt,
             &mut dsr_tail,
             retry_deadline,
-            quota_output_ready,
+            &mut usage_finished,
         );
         if !loaded && Instant::now() < usage_deadline {
             // If the first `\r` was absorbed by `/usage` autocomplete, send one safe retry `\r`.
@@ -1650,11 +1744,19 @@ fn fetch_live_quota_once(
                 &mut vt,
                 &mut dsr_tail,
                 usage_deadline,
-                quota_output_ready,
+                &mut usage_finished,
             );
+        }
+        // 步骤2：持续或终态的明确退出才撤销范围；传输失败和一般超时保留已观察的身份。
+        if signed_out {
+            evidence.signed_out();
+            return Err(format_usage_timeout_error(&vt.screen().contents()));
         }
         if !loaded {
             let timeout_screen = vt.screen().contents();
+            if let Some(reason) = ReadFailure::safe_transport_message(&timeout_screen) {
+                return Err(reason.into());
+            }
             return Err(format_usage_timeout_error(&timeout_screen));
         }
 
@@ -1672,7 +1774,7 @@ fn fetch_live_quota_once(
             &mut vt,
             &mut dsr_tail,
             meta_deadline,
-            |_| {
+            |_, _| {
                 if Instant::now() < min_drain_until {
                     return false;
                 }
@@ -1691,14 +1793,17 @@ fn fetch_live_quota_once(
         let mut snap = parse_usage_screen(&final_screen, Some(&banner_screen), agy_display)
             .or_else(|_| parse_usage_screen(&ready_screen, Some(&banner_screen), agy_display))?;
 
+        // 步骤3：展示名与范围独立，成功页保留原标签，另收取 statusLine 的官方邮箱。
+        record_agy_session(evidence, snap.account.as_deref());
         if has_statusline {
             if let Ok(raw) = fs::read_to_string(&capture_path) {
                 let meta = parse_statusline_stream(&raw);
                 if meta.plan_tier.is_some() {
                     snap.plan = meta.plan_tier;
                 }
-                if snap.account.is_none() && meta.email.is_some() {
-                    snap.account = meta.email;
+                if let Some(email) = meta.email {
+                    record_agy_session(evidence, Some(&email));
+                    snap.account.get_or_insert(email);
                 }
                 if snap.cli_version.is_none() && meta.version.is_some() {
                     snap.cli_version = meta.version;
@@ -1709,6 +1814,18 @@ fn fetch_live_quota_once(
         Ok(snap)
     })();
 
+    // 步骤4：即使启动、等待或解析失败，也在清理前收取本轮 statusLine 的官方邮箱；明确退出优先。
+    if result.is_err()
+        && _settings_guard.is_some()
+        && evidence.authentication != crate::provider_state::Authentication::SignedOut
+    {
+        if let Some(email) = fs::read_to_string(&capture_path)
+            .ok()
+            .and_then(|raw| parse_statusline_stream(&raw).email)
+        {
+            record_agy_session(evidence, Some(&email));
+        }
+    }
     drop(rx);
     child_guard.shutdown(writer);
 
@@ -1718,6 +1835,242 @@ fn fetch_live_quota_once(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_pty_failure_preserves_headless_and_statusline_identity() {
+        for headless in [true, false] {
+            // 步骤1：仅一个来源先报告新邮箱，额度始终未就绪，模拟 PTY 提前结束。
+            let dir = crate::workspace_test_dir("tokenbar-agy-identity-");
+            let usage = if headless {
+                r#"printf '%s\n' '{"status":"SUCCESS","command":{"data":{"email":"new@synthetic.invalid","groups":[]}}}'"#
+            } else {
+                "exit 1"
+            };
+            let metadata = if headless {
+                ":"
+            } else {
+                r#"printf '%s\n' '{"email":"new@synthetic.invalid"}' >> "sl-${2##*/sl-cfg-}""#
+            };
+            let script = format!(
+                r#"
+case "$1" in
+  --version) exit 0;;
+  usage) {usage}; exit 0;;
+esac
+{metadata}
+printf '? for shortcuts\r\n'
+IFS= read -r line
+printf 'Loading quota summary...\r\n'
+"#
+            );
+            let binary = crate::synthetic_cli(&dir, "agy", &script);
+            // 步骤2：真实查询应失败，但独立认证证据仍需触发旧账号隔离。
+            let mut evidence = AuthEvidence::default();
+            let err =
+                fetch_agy_in(&binary, &dir, Duration::from_secs(3), &mut evidence).unwrap_err();
+            assert_eq!(
+                ReadFailure::from_diagnostic(&err),
+                ReadFailure::Timeout,
+                "{err}"
+            );
+            let mut expected = AuthEvidence::default();
+            expected.signed_in(Some("new@synthetic.invalid"));
+            assert!(evidence.scope == expected.scope, "headless={headless}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_pty_display_label_cannot_override_reliable_email() {
+        for (headless, statusline) in [(true, true), (true, false), (false, true), (false, false)] {
+            // 步骤1：旧范围为 A，无头空组和 statusLine 可各自给出 B；成功页始终只显示 Team。
+            let mut runtime = crate::ProviderRuntimeState::default();
+            let mut old = AuthEvidence::default();
+            old.signed_in(Some("a@synthetic.invalid"));
+            runtime.observed_auth.observe(old);
+            let dir = crate::workspace_test_dir("tokenbar-agy-label-");
+            let json = if headless {
+                r#"{"status":"SUCCESS","command":{"data":{"email":"b@synthetic.invalid","groups":[]}}}"#
+            } else {
+                "{}"
+            };
+            let meta = if statusline {
+                r#"{"email":"b@synthetic.invalid"}"#
+            } else {
+                "{}"
+            };
+            let script = format!(
+                r#"
+case "$1" in
+  --version) exit 0;;
+  usage) printf '%s\n' '{json}'; exit 0;;
+esac
+printf '%s\n' '{meta}' >> "sl-${{2##*/sl-cfg-}}"
+printf '? for shortcuts\r\n'
+IFS= read -r line
+printf '%s\r\n' 'Models & Quota' 'Account: Team' 'GEMINI MODELS' 'Weekly Limit Remaining' '[████] 90%' 'Five Hour Limit Remaining' '[████] 80%' 'Within each group,'
+"#
+            );
+            let binary = crate::synthetic_cli(&dir, "agy", &script);
+            // 步骤2：真实读取后提交认证证据，任一可靠邮箱都必须升代际，仅有展示名则不猜换号。
+            let mut evidence = AuthEvidence::default();
+            let result = fetch_agy_in(&binary, &dir, Duration::from_secs(4), &mut evidence);
+            assert_eq!(result.as_ref().unwrap().account.as_deref(), Some("Team"));
+            runtime.observe_probe(&result, evidence);
+            assert_eq!(
+                runtime.scope_epoch,
+                u64::from(headless || statusline),
+                "headless={headless} statusline={statusline}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_usage_eof_distinguishes_terminal_sign_out_from_startup_and_proxy() {
+        use crate::provider_state::Authentication;
+        let logout = "You are currently not signed in.";
+        for (banner, response, expected) in [
+            (logout, "", Authentication::Unknown),
+            (
+                "",
+                "HTTP 407\r\nYou are currently not signed in.",
+                Authentication::Unknown,
+            ),
+            ("", logout, Authentication::SignedOut),
+        ] {
+            // 步骤1：旧版 CLI 先进入提示符，读取 /usage 后输出最后一帧并立即关闭 PTY。
+            let dir = crate::workspace_test_dir("tokenbar-agy-eof-");
+            let script = format!(
+                r#"
+case "$1" in
+  --version|usage) exit 1;;
+esac
+printf '%s\r\n? for shortcuts\r\n' '{banner}'
+IFS= read -r line
+printf '%s\r\n' '{response}'
+"#
+            );
+            let binary = crate::synthetic_cli(&dir, "agy", &script);
+            // 步骤2：只有本次命令的明确退出终态才撤销账号；残留横幅与代理错误都不是退出。
+            let mut evidence = AuthEvidence::default();
+            let error =
+                fetch_agy_in(&binary, &dir, Duration::from_secs(4), &mut evidence).unwrap_err();
+            assert_eq!(evidence.authentication, expected, "{banner} / {response}");
+            if response.contains("407") {
+                assert_eq!(
+                    ReadFailure::from_diagnostic(&error),
+                    ReadFailure::ProxyAuthentication
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_pty_failure_confirms_persistent_sign_out_after_usage() {
+        // 步骤1：启动正常，仅在提交 /usage 之后持续显示官方退出提示。
+        let dir = crate::workspace_test_dir("tokenbar-agy-usage-");
+        let binary = crate::synthetic_cli(
+            &dir,
+            "agy",
+            r#"
+case "$1" in
+  --version|usage) exit 1;;
+esac
+printf '? for shortcuts\r\n'
+IFS= read -r line
+printf 'You are currently not signed in.\r\n'
+while IFS= read -r line; do :; done
+"#,
+        );
+        // 步骤2：跨过防抖期后必须提交退出证据，而非普通同步超时。
+        let mut evidence = AuthEvidence::default();
+        fetch_agy_in(&binary, &dir, Duration::from_secs(4), &mut evidence).unwrap_err();
+        assert_eq!(
+            evidence.authentication,
+            crate::provider_state::Authentication::SignedOut
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn legacy_pty_signed_out_is_confirmed_after_startup_grace() {
+        let dir = crate::workspace_test_dir("tokenbar-agy-legacy-");
+        let binary = crate::synthetic_cli(
+            &dir,
+            "agy",
+            r#"
+case "$1" in
+  --version) printf 'agy 1.0.0\n'; exit 0;;
+  usage) printf 'unknown command usage\n' >&2; exit 1;;
+esac
+printf 'You are currently not signed in.\r\n'
+while IFS= read -r line; do :; done
+"#,
+        );
+        let mut evidence = AuthEvidence::default();
+        // 步骤1：模拟旧版本不支持 JSON，进入真正的 PTY 等待确认。
+        let err = fetch_agy_in(&binary, &dir, Duration::from_secs(5), &mut evidence).unwrap_err();
+        // 步骤2：稳定退出提示必须成为结构化认证证据，而非用量超时。
+        assert_eq!(
+            evidence.authentication,
+            crate::provider_state::Authentication::SignedOut,
+            "{err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn headless_usage_reports_official_email_as_reliable_scope() {
+        use serde_json::json;
+        // 步骤1：分别输入账号、独立邮箱和展示名，避免把任意字符串当成可靠换号证据。
+        let email = "new@synthetic.invalid";
+        for (mut data, expected) in [
+            (json!({"account": email}), Some(email)),
+            (json!({"account": {}, "email": email}), Some(email)),
+            (json!({"account": {"email": email}}), Some(email)),
+            (json!({"account": "Team A"}), None),
+            (json!({}), None),
+        ] {
+            data["groups"] = json!([{"name":"Gemini","buckets":[{"window":"weekly","remaining_fraction":0.64}]}]);
+            let payload = json!({"status":"SUCCESS","command":{"data":data}});
+            let dir = crate::workspace_test_dir("tokenbar-agy-headless-");
+            let script = format!(
+                r#"
+case "$1" in
+  --version) printf 'agy 1.0.0\n';;
+  usage) printf '%s\n' '{payload}';;
+esac
+"#
+            );
+            let binary = crate::synthetic_cli(&dir, "agy", &script);
+            // 步骤2：经无头查询交给实际范围判定；未知身份不会覆盖前次已知范围。
+            let mut evidence = AuthEvidence::default();
+            let snap = fetch_agy_in(&binary, &dir, Duration::from_secs(2), &mut evidence).unwrap();
+            assert_eq!(
+                evidence.authentication,
+                crate::provider_state::Authentication::SignedIn
+            );
+            if expected.is_some() {
+                assert_eq!(snap.account.as_deref(), expected);
+            }
+            let mut observed = crate::provider_state::ObservedAuthentication::default();
+            let mut previous = AuthEvidence::default();
+            previous.signed_in(Some("old@synthetic.invalid"));
+            observed.observe(previous);
+            observed.observe(evidence);
+            assert_eq!(
+                observed.identity,
+                if expected.is_some() {
+                    crate::provider_state::IdentityEvidence::Changed
+                } else {
+                    crate::provider_state::IdentityEvidence::Unknown
+                }
+            );
+        }
+    }
 
     const SAMPLE_RAW: &str = "\
 \x1b[32mAntigravity CLI 1.5.21\x1b[0m\r\n\
@@ -2047,6 +2400,7 @@ Antigravity CLI 1.5.21
             "/Users/test/.local/bin/agy",
             Some("1.5.23".to_string()),
             now,
+            &mut AuthEvidence::default(),
         )
         .expect("should parse agy usage --json");
 
@@ -2188,7 +2542,8 @@ Antigravity CLI 1.5.21
     #[test]
     #[ignore = "invokes local official agy CLI"]
     fn live_pty_usage_smoke() {
-        let snap = fetch_live_quota(None, Duration::from_secs(22)).expect("live agy /usage failed");
+        let snap = fetch_live_quota(None, Duration::from_secs(22), &mut AuthEvidence::default())
+            .expect("live agy /usage failed");
         println!("{}", serde_json::to_string_pretty(&snap).unwrap());
         assert!(!snap.groups.is_empty());
     }

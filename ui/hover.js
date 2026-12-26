@@ -207,14 +207,20 @@
     // Header updated badge
     const updatedWrap = $("hp-updated");
     const updatedText = $("hp-updated-text");
+    updatedWrap.title = payload.stale && payload.fetched_at
+      ? `${dict.staleShort} · ${new Date(payload.fetched_at).toLocaleString()}` : "";
     updatedWrap.classList.remove("is-refreshing", "is-error", "is-muted");
-    if (payload.refreshing) {
+    if (payload.stale && payload.fetched_at) {
+      updatedWrap.classList.add("is-error");
+      const age = `${dict.staleShort} · ${formatRelative(payload.fetched_at, dict)}`;
+      updatedText.textContent = payload.refreshing ? `${age} · ${dict.syncing}` : age;
+    } else if (payload.refreshing) {
       updatedWrap.classList.add("is-refreshing");
       updatedText.textContent = dict.syncing;
     } else if (payload.mode_kind === "error") {
       updatedWrap.classList.add("is-error");
       updatedText.textContent = dict.syncFailed;
-    } else if ((payload.stale || payload.error_hint) && payload.fetched_at) {
+    } else if (payload.error_hint && payload.fetched_at) {
       updatedWrap.classList.add("is-error");
       updatedText.textContent = `${dict.staleShort} · ${formatRelative(payload.fetched_at, dict)}`;
     } else if (!payload.fetched_at) {
@@ -374,11 +380,13 @@
             : hasPct
               ? `hp-other-val ${levelClass(item.remaining_percent)}`
               : "hp-other-val is-tag";
+          const staleTitle = isStale && item.fetched_at
+            ? `${dict.staleShort} · ${new Date(item.fetched_at).toLocaleString()}` : "";
           const staleBadge = isStale
             ? `<span class="hp-other-stale-tag">${escapeHtml(dict.staleShort)}</span>`
             : "";
           return `
-            <div class="hp-other-pill${isStale ? " is-stale" : ""}">
+            <div class="hp-other-pill${isStale ? " is-stale" : ""}" title="${escapeHtml(staleTitle)}">
               <span class="hp-other-left">
                 <img class="hp-other-icon" src="${icon}" width="13" height="13" alt="" />
                 <span class="hp-other-name">${escapeHtml(shortName)}</span>
@@ -415,6 +423,7 @@
   }
 
   async function presentPreview(payload) {
+    if (typeof payload?.seq === "number" && activeSeq !== null && payload.seq < activeSeq) return;
     if (!renderPreview(payload)) return;
     const seq = activeSeq;
     await waitForPaintOrTimeout(50);
@@ -450,11 +459,9 @@
       }
     });
 
-    await listen("quota-state-updated", (event) => {
-      const snap = event?.payload;
-      if (snap && (snap.settings?.theme || snap.resolved_theme)) {
-        applyHoverTheme(snap.settings?.theme, snap.resolved_theme);
-      }
+    await listen("appearance-updated", (event) => {
+      const appearance = event?.payload;
+      if (appearance) applyHoverTheme(appearance.theme, appearance.resolved_theme);
     });
 
     const pending = await invoke("get_tray_hover_preview");

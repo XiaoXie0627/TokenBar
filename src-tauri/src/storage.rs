@@ -409,10 +409,6 @@ fn cache_filename_for(provider: &str) -> Option<&'static str> {
     }
 }
 
-fn cache_path_for(provider: &str) -> Option<PathBuf> {
-    cache_filename_for(provider).map(|name| app_data_dir().join(name))
-}
-
 fn token_cache_filename_for(provider_filter: &str) -> &'static str {
     match provider_filter.trim().to_ascii_lowercase().as_str() {
         PROVIDER_ANTIGRAVITY => "last-tokens-antigravity.json",
@@ -437,33 +433,53 @@ fn token_cache_path_for(provider_filter: &str) -> PathBuf {
 }
 
 pub(crate) fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_atomic_bytes_with_trash(path, bytes, |file| {
+        trash::delete(file).map_err(|error| error.to_string())
+    })
+}
+
+fn write_atomic_bytes_with_trash(
+    path: &Path,
+    bytes: &[u8],
+    move_to_trash: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed to create config dir: {e}"))?;
     }
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    // 步骤1：独占创建临时文件，保留先前失败留下的同名文件，不覆盖或删除。
     let pid = std::process::id();
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("data.bin");
-    let tmp = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
+    let (tmp, mut file) = loop {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
+        match fs::File::create_new(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(format!("Failed to open temp file: {err}")),
+        }
+    };
+    // 步骤2：同步并关闭暂存文件后再原子提交，Windows 也能移动失败的文件。
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let committed = written
+        .map_err(|err| format!("Failed to write temp file: {err}"))
+        .and_then(|()| commit_staged_file(&tmp, path));
+    // 步骤3：只将本次独占创建的失败副本移到系统回收站；不可用时保留并报告，绝不硬删。
+    committed.map_err(|error| match move_to_trash(&tmp) {
+        Ok(()) => error,
+        Err(trash_error) => format!("{error}; failed to move temp file to Trash: {trash_error}"),
+    })
+}
 
-    let write_res = (|| -> std::io::Result<()> {
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    if let Err(e) = write_res {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Failed to write temp file: {e}"));
-    }
-
+fn commit_staged_file(tmp: &Path, path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         let mut last_err = String::from("rename failed");
         for attempt in 0..4 {
-            match fs::rename(&tmp, path) {
+            match fs::rename(tmp, path) {
                 Ok(()) => return Ok(()),
                 Err(e) => {
                     let retryable = e.kind() == std::io::ErrorKind::PermissionDenied
@@ -477,14 +493,12 @@ pub(crate) fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String
                 }
             }
         }
-        let _ = fs::remove_file(&tmp);
         Err(format!("Failed to commit file: {last_err}"))
     }
 
     #[cfg(not(windows))]
     {
-        if let Err(e) = fs::rename(&tmp, path) {
-            let _ = fs::remove_file(&tmp);
+        if let Err(e) = fs::rename(tmp, path) {
             return Err(format!("Failed to commit file: {e}"));
         }
         Ok(())
@@ -550,7 +564,139 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     write_atomic_json(&settings_path(), &json)
 }
 
-fn load_cached_snapshot_from_paths(normalized: &str, paths: &[&Path]) -> Option<QuotaSnapshot> {
+/// 仅供本机重启恢复。空快照也是有效记录，绝不能用旧路径填补。
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct QuotaCacheRecord {
+    pub(crate) generation: u64,
+    #[serde(skip)]
+    pub(crate) fence_needs_repair: bool,
+    pub(crate) snapshot: Option<QuotaSnapshot>,
+    pub(crate) scope: Option<crate::provider_state::AccountScope>,
+    pub(crate) signed_out: bool,
+}
+
+pub(crate) struct QuotaCachePaths {
+    provider: &'static str,
+    record: PathBuf,
+    fence: PathBuf,
+    legacy: [Option<PathBuf>; 3],
+}
+
+impl QuotaCachePaths {
+    pub(crate) fn for_provider(provider: &'static str) -> Self {
+        Self::in_dirs(
+            provider,
+            &app_data_dir(),
+            &legacy_agy_usage_dir(),
+            &legacy_data_dir(),
+        )
+    }
+
+    pub(crate) fn in_dirs(
+        provider: &'static str,
+        data: &Path,
+        agy_usage: &Path,
+        agy_quota: &Path,
+    ) -> Self {
+        let filename = cache_filename_for(provider).expect("known quota provider");
+        Self {
+            provider,
+            record: data.join("quota-cache-v1").join(filename),
+            fence: data
+                .join("quota-cache-v1")
+                .join(format!("{filename}.fence")),
+            legacy: [
+                Some(data.join(filename)),
+                Some(agy_usage.join(filename)),
+                (provider == PROVIDER_ANTIGRAVITY).then(|| agy_quota.join("last-quota.json")),
+            ],
+        }
+    }
+
+    fn read_record_from(path: &Path) -> Result<Option<String>, std::io::Error> {
+        match fs::read_to_string(path) {
+            Ok(raw) => Ok(Some(raw)),
+            Err(err)
+                if err.kind() == std::io::ErrorKind::NotFound
+                    && path
+                        .symlink_metadata()
+                        .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn read_fence(&self) -> Result<Option<u64>, ()> {
+        Self::read_record_from(&self.fence)
+            .map_err(|_| ())?
+            .map(|raw| raw.trim().parse::<u64>().ok().filter(|n| *n != 0).ok_or(()))
+            .transpose()
+    }
+
+    pub(crate) fn load(&self) -> QuotaCacheRecord {
+        // 步骤1：先读独立失效边界。读取失败或代际不匹配时不发布旧记录。
+        let raw_record = Self::read_record_from(&self.record);
+        let fence = self.read_fence();
+        let mut record = match (fence, raw_record) {
+            (Ok(fence), Ok(Some(raw))) => serde_json::from_str::<QuotaCacheRecord>(&raw)
+                .ok()
+                .filter(|record| record.generation == fence.unwrap_or(0))
+                .unwrap_or_else(|| QuotaCacheRecord {
+                    generation: fence.unwrap_or(0),
+                    ..Default::default()
+                }),
+            (Ok(None), Ok(None)) => QuotaCacheRecord {
+                snapshot: load_cached_snapshot_from_paths(
+                    self.provider,
+                    self.legacy.iter().flatten().map(PathBuf::as_path),
+                ),
+                ..Default::default()
+            },
+            (Ok(fence), _) => QuotaCacheRecord {
+                generation: fence.unwrap_or(0),
+                ..Default::default()
+            },
+            (Err(()), raw) => QuotaCacheRecord {
+                generation: raw
+                    .ok()
+                    .flatten()
+                    .and_then(|raw| serde_json::from_str::<QuotaCacheRecord>(&raw).ok())
+                    .map_or(1, |record| record.generation.saturating_add(1)),
+                fence_needs_repair: true,
+                ..Default::default()
+            },
+        };
+        // 步骤2：重启只能发布有成功时间的历史快照；旧格式没有官方账号证据。
+        if let Some(snap) = record.snapshot.as_mut() {
+            if chrono::DateTime::parse_from_rfc3339(&snap.fetched_at).is_ok() && !record.signed_out
+            {
+                snap.provider = self.provider.to_string();
+                snap.cached = true;
+            } else {
+                record.snapshot = None;
+            }
+        }
+        record
+    }
+
+    pub(crate) fn store_fence(&self, generation: u64) -> Result<(), String> {
+        debug_assert!(generation > 0);
+        write_atomic_json(&self.fence, &generation.to_string())
+    }
+
+    pub(crate) fn store(&self, record: &QuotaCacheRecord) -> Result<(), String> {
+        let json = serde_json::to_string(record)
+            .map_err(|err| format!("Failed to serialize quota cache: {err}"))?;
+        write_atomic_json(&self.record, &json)
+    }
+}
+
+fn load_cached_snapshot_from_paths<'a>(
+    normalized: &str,
+    paths: impl IntoIterator<Item = &'a Path>,
+) -> Option<QuotaSnapshot> {
     for path in paths {
         let Ok(raw) = fs::read_to_string(path) else {
             continue;
@@ -562,60 +708,6 @@ fn load_cached_snapshot_from_paths(normalized: &str, paths: &[&Path]) -> Option<
         }
     }
     None
-}
-
-pub fn load_cached_snapshot_for(provider: &str) -> Option<QuotaSnapshot> {
-    let normalized = match provider.trim().to_ascii_lowercase().as_str() {
-        PROVIDER_ANTIGRAVITY => PROVIDER_ANTIGRAVITY,
-        PROVIDER_CODEX => PROVIDER_CODEX,
-        PROVIDER_CLAUDE => PROVIDER_CLAUDE,
-        PROVIDER_GROK => PROVIDER_GROK,
-        PROVIDER_KIMI => PROVIDER_KIMI,
-        PROVIDER_MINIMAX => PROVIDER_MINIMAX,
-        PROVIDER_CODEBUDDY => PROVIDER_CODEBUDDY,
-        PROVIDER_QODER => PROVIDER_QODER,
-        PROVIDER_TRAE => PROVIDER_TRAE,
-        PROVIDER_COMMANDCODE => PROVIDER_COMMANDCODE,
-        PROVIDER_WORKBUDDY => PROVIDER_WORKBUDDY,
-        PROVIDER_DOUBAOWORK => PROVIDER_DOUBAOWORK,
-        PROVIDER_DSH => PROVIDER_DSH,
-        _ => return None,
-    };
-    let file_name = cache_filename_for(normalized)?;
-    let path = app_data_dir().join(file_name);
-    let fallback_agy_usage = legacy_agy_usage_dir().join(file_name);
-    if normalized == PROVIDER_ANTIGRAVITY {
-        let fallback_legacy = legacy_data_dir().join("last-quota.json");
-        load_cached_snapshot_from_paths(normalized, &[&path, &fallback_agy_usage, &fallback_legacy])
-    } else {
-        load_cached_snapshot_from_paths(normalized, &[&path, &fallback_agy_usage])
-    }
-}
-
-pub fn save_cached_snapshot_for(provider: &str, snapshot: &QuotaSnapshot) {
-    let Some(path) = cache_path_for(provider) else {
-        return;
-    };
-    let mut to_save = snapshot.clone();
-    to_save.provider = normalize_provider(provider).to_string();
-    if let Ok(json) = serde_json::to_string_pretty(&to_save) {
-        let _ = write_atomic_json(&path, &json);
-    }
-}
-
-#[allow(dead_code)]
-pub fn load_cached_snapshot() -> Option<QuotaSnapshot> {
-    load_cached_snapshot_for(PROVIDER_ANTIGRAVITY)
-}
-
-#[allow(dead_code)]
-pub fn save_cached_snapshot(snapshot: &QuotaSnapshot) {
-    let provider = if snapshot.provider.trim().is_empty() {
-        PROVIDER_ANTIGRAVITY
-    } else {
-        snapshot.provider.as_str()
-    };
-    save_cached_snapshot_for(provider, snapshot);
 }
 
 pub fn load_cached_token_usage_for(provider_filter: Option<&str>) -> Option<LocalTokenUsageReport> {
@@ -692,6 +784,51 @@ pub fn save_cached_heatmap_usage(report: &HeatmapUsageReport) {
 mod tests {
     use super::*;
     use crate::refresh_policy::{RANDOM_TIER_ACTIVE, REFRESH_MODE_MANUAL};
+
+    #[test]
+    fn failed_atomic_settings_and_cache_writes_do_not_accumulate_staging_files() {
+        let dir = crate::workspace_test_dir("tokenbar-atomic-write-");
+        let trash = dir.join("synthetic-trash");
+        fs::create_dir(&trash).unwrap();
+        for name in ["settings.json", "token-index.bin"] {
+            // 步骤1：以同名目录阻止原子提交，确定失败发生在写完暂存文件之后。
+            let target = dir.join(name);
+            fs::create_dir(&target).unwrap();
+            for contents in [b"first".as_slice(), b"second".as_slice()] {
+                // 步骤2：在同一工作区模拟移入回收站，保留原名和完整内容，不依赖桌面服务。
+                let err = write_atomic_bytes_with_trash(&target, contents, |file| {
+                    let saved = trash.join(file.file_name().unwrap());
+                    fs::rename(file, &saved).unwrap();
+                    assert_eq!(fs::read(saved).unwrap(), contents);
+                    Ok(())
+                })
+                .unwrap_err();
+                assert!(err.starts_with("Failed to commit file:"), "{err}");
+            }
+        }
+        // 步骤3：四个独立副本已移走，原目录只有两个目标和模拟回收站。
+        assert_eq!(fs::read_dir(&trash).unwrap().count(), 4);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn failed_atomic_write_retains_staging_file_if_trash_is_unavailable() {
+        // 步骤1：提交和回收都失败，模拟没有桌面回收站的 CI 环境。
+        let dir = crate::workspace_test_dir("tokenbar-no-trash-");
+        let target = dir.join("settings.json");
+        fs::create_dir(&target).unwrap();
+        let mut retained = None;
+        let error = write_atomic_bytes_with_trash(&target, b"synthetic", |file| {
+            retained = Some(file.to_owned());
+            Err("synthetic refusal".into())
+        })
+        .unwrap_err();
+        // 步骤2：同时报告两个原因，暂存副本仍在原位且原始目标没有被改写。
+        assert!(error.starts_with("Failed to commit file:"));
+        assert!(error.contains("failed to move temp file to Trash: synthetic refusal"));
+        assert_eq!(fs::read(retained.unwrap()).unwrap(), b"synthetic");
+        assert!(target.is_dir());
+    }
 
     #[test]
     fn deserializes_legacy_settings_with_multi_provider_defaults() {
@@ -1009,7 +1146,7 @@ mod tests {
         .expect("write valid legacy snap");
         let snap = load_cached_snapshot_from_paths(
             PROVIDER_ANTIGRAVITY,
-            &[&primary_snap, &legacy_snap],
+            [primary_snap.as_path(), legacy_snap.as_path()],
         )
         .expect("must recover valid legacy snapshot");
         assert!(snap.cached);

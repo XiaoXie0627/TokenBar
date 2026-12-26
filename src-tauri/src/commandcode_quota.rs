@@ -294,6 +294,7 @@ pub fn fetch_commandcode_quota(
                 ));
             };
             Ok(QuotaSnapshot {
+                billing: None,
                 provider: "commandcode".to_string(),
                 source: COMMANDCODE_LOCAL_SOURCE.to_string(),
                 agy_binary: binary_display,
@@ -309,6 +310,7 @@ pub fn fetch_commandcode_quota(
         Err(err) => {
             if !has_custom && has_local_commandcode_logs() {
                 return Ok(QuotaSnapshot {
+                    billing: None,
                     provider: "commandcode".to_string(),
                     source: COMMANDCODE_LOCAL_SOURCE.to_string(),
                     agy_binary: String::new(),

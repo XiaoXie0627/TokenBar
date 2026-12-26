@@ -10,6 +10,7 @@ use crate::storage::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayQuotaItem {
+    pub stale_since: Option<String>,
     pub provider: &'static str,
     pub label: String,
     pub value: String,
@@ -195,6 +196,7 @@ pub fn build_tray_render_plan(
                 .map(|(l, _)| l)
                 .unwrap_or_else(|| placeholder_metric_label(metric));
             quota_items.push(TrayQuotaItem {
+                stale_since: None,
                 provider,
                 label: label.to_string(),
                 value: "…".to_string(),
@@ -207,7 +209,8 @@ pub fn build_tray_render_plan(
                 quota_items.push(TrayQuotaItem {
                     provider,
                     label: label.to_string(),
-                    value: format!("{pct}%"),
+                    value: format!("{pct}%{}", if s.cached { "*" } else { "" }),
+                    stale_since: s.cached.then(|| s.fetched_at.clone()),
                 });
                 continue;
             }
@@ -218,6 +221,7 @@ pub fn build_tray_render_plan(
         // fall back cleanly to the plain TokenBar icon when the active CLI has no quota data yet.
         if is_pinned_mode {
             quota_items.push(TrayQuotaItem {
+                stale_since: None,
                 provider,
                 label: placeholder_metric_label(metric).to_string(),
                 value: "—".to_string(),
@@ -521,6 +525,7 @@ mod tests {
         weekly: Option<f64>,
     ) -> QuotaSnapshot {
         QuotaSnapshot {
+            billing: None,
             provider: provider.to_string(),
             source: "test".to_string(),
             agy_binary: provider.to_string(),
@@ -637,16 +642,19 @@ mod tests {
             plan.quota_items,
             vec![
                 TrayQuotaItem {
+                    stale_since: None,
                     provider: PROVIDER_CODEX,
                     label: "Weekly".to_string(),
                     value: "82%".to_string(),
                 },
                 TrayQuotaItem {
+                    stale_since: None,
                     provider: PROVIDER_CLAUDE,
                     label: "Session".to_string(),
                     value: "18%".to_string(),
                 },
                 TrayQuotaItem {
+                    stale_since: None,
                     provider: PROVIDER_MINIMAX,
                     label: "Weekly".to_string(),
                     value: "…".to_string(),
@@ -695,16 +703,19 @@ mod tests {
         let plan = TrayRenderPlan {
             quota_items: vec![
                 TrayQuotaItem {
+                    stale_since: None,
                     provider: PROVIDER_CODEX,
                     label: "Weekly".to_string(),
                     value: "82%".to_string(),
                 },
                 TrayQuotaItem {
+                    stale_since: None,
                     provider: PROVIDER_CLAUDE,
                     label: "Session".to_string(),
                     value: "18%".to_string(),
                 },
                 TrayQuotaItem {
+                    stale_since: None,
                     provider: PROVIDER_MINIMAX,
                     label: "Weekly".to_string(),
                     value: "78%".to_string(),
@@ -737,11 +748,13 @@ mod tests {
                     TrayRenderPlan {
                         quota_items: vec![
                             TrayQuotaItem {
+                                stale_since: None,
                                 provider: PROVIDER_CLAUDE,
                                 label: "Session".to_string(),
                                 value: "18%".to_string(),
                             },
                             TrayQuotaItem {
+                                stale_since: None,
                                 provider: PROVIDER_CODEX,
                                 label: "Weekly".to_string(),
                                 value: "71%".to_string(),
@@ -755,31 +768,37 @@ mod tests {
                     TrayRenderPlan {
                         quota_items: vec![
                             TrayQuotaItem {
+                                stale_since: None,
                                 provider: PROVIDER_ANTIGRAVITY,
                                 label: "Weekly".to_string(),
                                 value: "15%".to_string(),
                             },
                             TrayQuotaItem {
+                                stale_since: None,
                                 provider: PROVIDER_CODEX,
                                 label: "Weekly".to_string(),
                                 value: "82%".to_string(),
                             },
                             TrayQuotaItem {
+                                stale_since: None,
                                 provider: PROVIDER_CLAUDE,
                                 label: "Session".to_string(),
                                 value: "18%".to_string(),
                             },
                             TrayQuotaItem {
+                                stale_since: None,
                                 provider: PROVIDER_GROK,
                                 label: "Weekly".to_string(),
                                 value: "94%".to_string(),
                             },
                             TrayQuotaItem {
+                                stale_since: None,
                                 provider: PROVIDER_KIMI,
                                 label: "Weekly".to_string(),
                                 value: "63%".to_string(),
                             },
                             TrayQuotaItem {
+                                stale_since: None,
                                 provider: PROVIDER_MINIMAX,
                                 label: "Weekly".to_string(),
                                 value: "78%".to_string(),

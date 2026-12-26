@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -290,6 +291,9 @@ function installMockTauriInitScript(mockOptions = {}) {
     }
     if ("last_error" in cfg) {
       providers[pid].last_error = cfg.last_error;
+    }
+    for (const key of ["availability", "authentication", "identity", "read_status", "failure", "billing", "snapshot"]) {
+      if (key in cfg) providers[pid][key] = cfg[key];
     }
     if (providers[pid].snapshot && cfg.fetched_at) {
       providers[pid].snapshot.fetched_at = cfg.fetched_at;
@@ -899,9 +903,38 @@ function installMockTauriInitScript(mockOptions = {}) {
     return new Date(nowMs + minutes * 60_000).toISOString();
   };
 
+  const providerWireState = (entry) => {
+    // 步骤1：根据已知夹具给出与 Rust 序列化测试一致的能力、登录、可用性和计费。
+    const desktop = ["workbuddy", "doubaowork"].includes(entry.provider);
+    const percentage = ["antigravity", "codex", "claude", "grok", "kimi", "minimax"].includes(entry.provider);
+    const balance = ["dsh", "minimax"].includes(entry.provider);
+    const localReading = (!percentage && !balance) || (entry.provider === "dsh" && opts.dshSignedOut);
+    const detected = Boolean(entry.detected_path);
+    const availability = desktop ? (detected ? "desktop_detected" : "desktop_missing")
+      : detected ? "cli_detected" : "cli_missing";
+    // 步骤2：默认填充正常数据；特定用例可单独修改任一字段，验证 UI 不从文案反推状态。
+    return {
+      capabilities: { percentage_quota: percentage, account_balance: balance, local_usage: true, official_cli: !desktop },
+      availability,
+      authentication: !percentage && !balance ? "not_applicable"
+        : localReading && detected ? "signed_out" : detected && entry.snapshot ? "signed_in" : "unknown",
+      identity: "unknown",
+      scope_epoch: 0,
+      reading_id: 1,
+      billing: localReading ? "local_usage" : entry.snapshot?.balance ? "balance"
+        : entry.snapshot?.groups?.length ? "percentage" : "unknown",
+      failure: entry.last_error ? (detected ? "other" : "cli_unavailable") : null,
+      read_status: entry.snapshot ? (entry.snapshot.cached || entry.last_error || !detected ? "stale" : "fresh")
+        : entry.last_error ? "failed" : "unobserved",
+      ...entry,
+    };
+  };
+
+  let quotaRevision = 0;
   const getAppState = () => ({
+    quota_revision: quotaRevision,
     active_provider: settings.active_provider,
-    providers,
+    providers: Object.fromEntries(Object.entries(providers).map(([pid, entry]) => [pid, providerWireState(entry)])),
     snapshot: providers[settings.active_provider]?.snapshot || null,
     settings: { ...settings, hidden_providers: [...settings.hidden_providers] },
     resolved_language: settings.language === "en" ? "en" : "zh",
@@ -917,6 +950,7 @@ function installMockTauriInitScript(mockOptions = {}) {
   });
 
   window.__TOKENBAR_E2E_LOG__ = [];
+  window.__TOKENBAR_E2E_EMIT__ = emit;
   window.__TOKENBAR_E2E_SET_TRAY__ = (available) => {
     opts.trayAvailable = available;
     emit("quota-state-updated", getAppState());
@@ -937,6 +971,7 @@ function installMockTauriInitScript(mockOptions = {}) {
   window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__ = (pid, patch) => {
     if (providers[pid] && patch && typeof patch === "object") {
       Object.assign(providers[pid], patch);
+      quotaRevision += 1;
     }
     const next = getAppState();
     emit("quota-state-updated", next);
@@ -997,6 +1032,19 @@ function installMockTauriInitScript(mockOptions = {}) {
           case "get_state":
             return getAppState();
           case "set_active_provider":
+            if (opts.holdProviderReply) {
+              const next = getAppState();
+              return new Promise((resolve) => {
+                window.__TOKENBAR_E2E_RELEASE_PROVIDER__ = () => {
+                  settings.active_provider = args.provider;
+                  resolve({
+                    ...next, active_provider: args.provider,
+                    snapshot: next.providers[args.provider]?.snapshot || null,
+                    settings: { ...next.settings, active_provider: args.provider },
+                  });
+                };
+              });
+            }
             if (args.provider && providers[args.provider]) {
               settings.active_provider = args.provider;
             }
@@ -1006,6 +1054,11 @@ function installMockTauriInitScript(mockOptions = {}) {
             Object.assign(settings, patch);
             const next = getAppState();
             emit("state-updated", next);
+            if (opts.holdSettingsReply) {
+              return new Promise((resolve) => {
+                window.__TOKENBAR_E2E_RELEASE_SETTINGS__ = () => resolve(next);
+              });
+            }
             return next;
           }
           case "get_launch_at_login":
@@ -1115,10 +1168,17 @@ function installMockTauriInitScript(mockOptions = {}) {
               can_install_in_app: true,
               install_block_reason: null,
             };
-          case "refresh_quota":
+          case "refresh_quota": {
+            if (opts.recheckProviders?.[args.provider]) {
+              Object.assign(providers[args.provider], opts.recheckProviders[args.provider]);
+              emit("quota-state-updated", getAppState());
+            }
+            return getAppState();
+          }
           case "refresh_all_quotas":
             return getAppState();
           case "get_tray_hover_preview":
+            if (opts.hoverPayload) return opts.hoverPayload;
             return {
               seq: 1,
               language: settings.language === "en" ? "en" : "zh",
@@ -1154,8 +1214,8 @@ function installMockTauriInitScript(mockOptions = {}) {
                     { provider: "claude", name: "Claude Code", remaining_percent: 64, status_tag: null, stale: false },
                   ],
             };
-          case "get_pending_alert":
-            return {
+          case "get_pending_alert": {
+            const pending = opts.noPendingAlert ? null : {
               seq: 1,
               language: "zh",
               theme: "dark",
@@ -1175,6 +1235,13 @@ function installMockTauriInitScript(mockOptions = {}) {
                 },
               ],
             };
+            if (opts.holdPendingAlert) {
+              return new Promise((resolve) => {
+                window.__TOKENBAR_E2E_RELEASE_PENDING__ = () => resolve(pending);
+              });
+            }
+            return pending;
+          }
           case "show_main_window":
           case "minimize_window":
           case "hide_window":
@@ -1212,6 +1279,30 @@ function installMockTauriInitScript(mockOptions = {}) {
     },
   };
 }
+
+describe("DSH balance transport", () => {
+  it("publishes only the transport category when the official service throws", () => {
+    // 步骤1：子进程运行一次性插件，使用合成异常替代官方服务，不读取账号或联网。
+    for (const [error, status] of [
+      [{ statusCode: 407 }, "proxy-authentication"],
+      [{ cause: { response: { statusCode: "407" } } }, "proxy-authentication"],
+      [{ cause: { code: "UND_ERR_CONNECT_TIMEOUT" } }, "timeout"],
+      [{ response: { status: 407 }, code: "ETIMEDOUT" }, "proxy-authentication"],
+      [{ code: "ETIMEDOUT" }, "timeout"],
+      [{ message: "request timed out" }, "timeout"],
+      [{}, "failed"],
+    ]) {
+      const out = execFileSync(process.execPath, ["--input-type=module", "-e", `
+        import { apply } from "./dsh_balance.mjs";
+        await apply({ deepseekAccount: { getBalance: async () => {
+          throw ${JSON.stringify({ message: "synthetic private detail", ...error })};
+        } } });
+      `], { cwd: path.resolve(HERE, "../../src-tauri/src"), encoding: "utf8" });
+      // 步骤2：即使进程正常退出，也只允许输出枚举，不透传异常正文。
+      assert.equal(out.trim(), `TOKENBAR_DSH={"status":"${status}"}`);
+    }
+  });
+});
 
 describe("TokenBar UI Headless Chromium E2E", () => {
   let server;
@@ -1837,6 +1928,35 @@ describe("TokenBar UI Headless Chromium E2E", () => {
     }
   });
 
+  it("repaints a pruned desktop toast before revealing its new sequence", async () => {
+    const { context, page, errors } = await openPage("toast.html", { width: 364, height: 168 }, { noPendingAlert: true });
+    try {
+      // 步骤1：先绘制合并正文，再模拟 Rust 在原生显示前撤销旧序号并只重发第二项。
+      await page.clock.install();
+      const first = await page.evaluate(() => {
+        const a = { provider: "codex", severity: "warning", window: "weekly", remaining_percent: 8, threshold_percent: 10 };
+        const b = { ...a, provider: "claude", remaining_percent: 9 };
+        const old = { seq: 1, is_test: false, items: [a, b] };
+        window.__TOKENBAR_E2E_EMIT__("quota-alert-toast", old);
+        const before = document.querySelector("#dt-pct").textContent;
+        window.__TOKENBAR_E2E_EMIT__("quota-alert-toast-hide", { seq: 1 });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert-toast", { ...old, seq: 2, items: [b] });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert-toast", old);
+        return before;
+      });
+      // 步骤2：旧绘制回调和迟到事件均不得显示旧正文，新帧只请求自己的序号。
+      assert.match(first, /^8(?:\.0)?%$/);
+      await page.clock.runFor(100);
+      assert.match(await page.textContent("#dt-pct"), /^9(?:\.0)?%$/);
+      assert.match(await page.textContent("#dt-sub"), /Claude/);
+      assert.deepEqual(await page.evaluate(() => window.__TOKENBAR_E2E_LOG__
+        .filter(({ cmd }) => cmd === "show_alert_toast_window").map(({ args }) => args.seq)), [2]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  });
+
   it("renders desktop alert toast cleanly without errors", async () => {
     const { context, page, errors } = await openPage("toast.html", { width: 380, height: 112 });
     try {
@@ -2038,6 +2158,318 @@ describe("TokenBar UI Headless Chromium E2E", () => {
       assert.deepEqual(errors, [], `Window controls E2E errors:\n${errors.join("\n")}`);
     } finally {
       await context.close();
+    }
+  });
+
+  it("shows a proxy failure, then copies login guidance only after explicit exit and rechecks to a real zero", async () => {
+    const zeroSnapshot = {
+      provider: "codex", source: "official-codex-app-server", agy_binary: "/synthetic/new/codex",
+      cli_version: "1.4.2", account: null, plan: "Pro", fetched_at: "2026-12-25T12:00:00Z", cached: false,
+      groups: [{ name: "Codex", models: [], weekly: { remaining_percent: 0, used_percent: 100 } }],
+    };
+    const { context, page, errors } = await openPage("index.html", undefined, {
+      activeProvider: "codex",
+      language: "en",
+      staleProviders: { codex: {
+        snapshot: null, last_error: "Not logged in to Codex CLI. Run `codex login`.",
+        authentication: "unknown", read_status: "failed", failure: "proxy_authentication",
+      } },
+      recheckProviders: { codex: {
+        detected_path: "/synthetic/new/codex", snapshot: zeroSnapshot, last_error: null,
+        authentication: "signed_in", identity: "known", read_status: "fresh", failure: null,
+      } },
+    });
+    try {
+      // 步骤1：认证误导文案不能覆盖代理失败；无快照时不能显示 0%。
+      const login = page.locator('#gauge-card [data-copy-cmd="codex login"]');
+      const gaugeValue = page.locator("#gauge-card .gauge-num");
+      assert.equal(await login.count(), 0);
+      assert.equal(await gaugeValue.count(), 0);
+
+      // 步骤2：仅改结构化认证字段，主窗口必须重绘登录引导；复制不触发重检。
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+        authentication: "signed_out",
+      }));
+      await login.click();
+      await page.waitForSelector('#gauge-card [data-copy-cmd="codex login"].copied');
+      assert.equal(await page.evaluate(() => window.__TOKENBAR_E2E_LOG__.filter((e) => e.cmd === "refresh_quota").length), 0);
+
+      // 步骤3：用户重检后 Rust 广播新路径、会话与实测零值，退出引导消失。
+      await page.click("#btn-inline-check");
+      await gaugeValue.waitFor();
+      await page.waitForFunction(() => document.querySelector("#gauge-card .gauge-num")?.textContent === "0%");
+      assert.equal(await login.count(), 0);
+      const refresh = await page.evaluate(() => window.__TOKENBAR_E2E_LOG__.find((e) => e.cmd === "refresh_quota"));
+      assert.deepEqual(refresh.args, { provider: "codex", force: true });
+      assert.match(await page.locator("#prov-codex").getAttribute("title"), /synthetic\/new\/codex/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("distinguishes an invalid custom path from login and rechecks after a path change", async () => {
+    // 步骤1：注入无效路径，确认页面只给路径指引，不误导用户登录。
+    const { context, page, errors } = await openPage("index.html", undefined, {
+      activeProvider: "codex",
+      language: "en",
+      staleProviders: { codex: {
+        snapshot: null, detected_path: null, availability: "custom_path_invalid",
+        last_error: "Missing synthetic CLI path", read_status: "failed", failure: "cli_unavailable",
+      } },
+      recheckProviders: { codex: {
+        detected_path: "/synthetic/rechecked/codex", availability: "cli_detected",
+        authentication: "signed_out", last_error: null, failure: null, read_status: "unobserved",
+      } },
+    });
+    try {
+      assert.match(await page.innerText("#gauge-card"), /CLI path is unavailable/);
+      assert.equal(await page.locator('#gauge-card [data-copy-cmd="codex login"]').count(), 0);
+      // 步骤2：重检找到 CLI 后，官方退出证据才切换到登录指引。
+      await page.click("#btn-inline-recheck");
+      await page.waitForSelector('#gauge-card [data-copy-cmd="codex login"]');
+      assert.doesNotMatch(await page.innerText("#gauge-card"), /CLI path is unavailable/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("isolates a restarted Codex 64% reading across dashboard and preview, including a late IPC reply", async () => {
+    const snapshot = {
+      provider: "codex", source: "official-codex-app-server", agy_binary: "/synthetic/codex",
+      account: null, fetched_at: "2026-12-24T12:00:00Z", cached: true,
+      groups: [{ name: "Codex", models: [], weekly: { remaining_percent: 64, used_percent: 36 } }],
+    };
+    const { context, page, errors } = await openPage("index.html", undefined, {
+      activeProvider: "codex", language: "en", trayProviders: ["codex"], holdSettingsReply: true, holdProviderReply: true,
+      staleProviders: { codex: { snapshot, last_error: null, read_status: "stale" } },
+    });
+    try {
+      // 步骤1：冷启动没有错误文案，仍须把缓存显示成带成功时间的旧值。
+      assert.match(await page.innerText("#gauge-card"), /64(?:\.0)?%/);
+      assert.match(await page.innerText("#gauge-stale-foot", { timeout: 1500 }), /Last synced/i);
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { refreshing: true }));
+      assert.match(await page.innerText("#gauge-card"), /64(?:\.0)?%/);
+      assert.match(await page.locator("#gauge-stale-foot").textContent({ timeout: 1500 }), /Last synced/i);
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { refreshing: false }));
+      // 步骤2：设置预览不能把同一份旧数据呈现为实时余量。
+      await page.click("#nav-settings");
+      await page.click("#tab-settings-menubar");
+      const preview = page.locator('#tray-preview-strip [data-preview-provider="codex"]');
+      assert.match(await preview.innerText(), /64%\*/);
+      assert.match(await preview.getAttribute("title"), /Last synced/i);
+      // 步骤3：407 仍只显示历史；退出和超时清除两个界面里的 64%，但不影响离线用量。
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+        last_error: "Proxy authentication required (HTTP 407)", failure: "proxy_authentication",
+      }));
+      assert.match(await preview.innerText(), /64%\*/);
+      await page.click("#btn-tray-metric-session");
+      await page.waitForFunction(() => typeof window.__TOKENBAR_E2E_RELEASE_SETTINGS__ === "function");
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+        snapshot: null, authentication: "signed_out", read_status: "failed",
+        last_error: "The official CLI request timed out.", failure: "timeout",
+      }));
+      assert.match(await preview.innerText(), /—/);
+      await page.evaluate(() => window.__TOKENBAR_E2E_RELEASE_SETTINGS__());
+      assert.doesNotMatch(await preview.innerText(), /64%/);
+      assert.equal(await page.locator("[data-preview-tokens]").count(), 1);
+      await page.click("#nav-overview");
+      assert.doesNotMatch(await page.innerText("#gauge-card"), /64(?:\.0)?%/);
+      assert.equal(await page.locator("#toast-stack .toast-title").count(), 0);
+      // 步骤4：可信新账号读数恢复，旧快照未参与补齐。
+      await page.evaluate((original) => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+        snapshot: { ...original, cached: false, groups: [{ name: "Codex", models: [], weekly: { remaining_percent: 83 } }] },
+        authentication: "signed_in", read_status: "fresh", last_error: null, failure: null,
+      }), snapshot);
+      assert.match(await page.innerText("#gauge-card"), /83(?:\.0)?%/);
+      // 步骤5：切换尚未确认时也要处理其他提供方的失效；迟到切换响应不能复活预览值。
+      await page.click("#prov-claude");
+      await page.waitForFunction(() => typeof window.__TOKENBAR_E2E_RELEASE_PROVIDER__ === "function");
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+        snapshot: null, authentication: "signed_out", read_status: "unobserved",
+      }));
+      await page.evaluate(() => window.__TOKENBAR_E2E_RELEASE_PROVIDER__());
+      await page.click("#nav-settings");
+      await page.click("#tab-settings-menubar");
+      assert.match(await preview.innerText(), /—/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("starts the first frame of a new account at its own quota", async () => {
+    const { context, page } = await openPage("index.html", undefined, { activeProvider: "codex" });
+    try {
+      // 步骤1：正常动画模式下让账号 A 稳定在 64%，不经过退出或空状态。
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+        snapshot: { provider: "codex", groups: [{ name: "Codex", models: [], weekly: { remaining_percent: 64 } }] },
+      }));
+      await page.waitForFunction(() => document.querySelector(".gauge-num")?.textContent === "64.0%", null, { timeout: 3000 });
+      // 步骤2：在同一任务中读取 B 的首帧数字和刻度，避免等待动画结束后掩盖旧值泄漏。
+      const frame = await page.evaluate(() => {
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+          scope_epoch: 1, identity: "changed", reading_id: 2,
+          snapshot: { provider: "codex", groups: [{ name: "Codex", models: [], weekly: { remaining_percent: 90 } }] },
+        });
+        return [document.querySelector(".gauge-num").textContent, document.querySelectorAll(".gauge-tick-live.is-active").length];
+      });
+      assert.deepEqual(frame, ["90.0%", 23]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("rejects same-account late alerts after a timeout and a later fresh reading", async () => {
+    const { context, page } = await openPage("index.html", undefined, { activeProvider: "codex" });
+    try {
+      // 步骤1：冻结时钟，第一条已显示时第二条仍在等待 90ms 的错峰计时。
+      await page.clock.install({ time: new Date("2026-12-24T12:00:00Z") });
+      await page.clock.pauseAt(new Date("2026-12-24T12:00:01Z"));
+      const weekly = {
+        provider: "codex", scope_epoch: 0, reading_id: 1, severity: "warning", window: "weekly",
+        remaining_percent: 8, threshold_percent: 10,
+      };
+      const payload = { is_test: false, items: [weekly, { ...weekly, window: "five_hour", remaining_percent: 9 }] };
+      const low = page.locator("#toast-stack .toast-pct-pill");
+      await page.evaluate((payload) => {
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { reading_id: 1 });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", payload);
+      }, payload);
+      await page.clock.runFor(10);
+      assert.equal(await low.count(), 1);
+      // 步骤2：账号不变但读数超时，已显示、排队和迟到的提醒都不得留下。
+      await page.evaluate((payload) => {
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", payload);
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { read_status: "stale", failure: "timeout" });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", payload);
+      }, payload);
+      await page.clock.runFor(100);
+      assert.equal(await low.count(), 0);
+      // 步骤3：可信读数恢复后，前一次读取产生的迟到事件仍不能复活。
+      await page.evaluate((payload) => {
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { read_status: "fresh", failure: null, reading_id: 3 });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", payload);
+      }, payload);
+      await page.clock.runFor(100);
+      assert.equal(await low.count(), 0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("revokes visible and late main-window alerts on logout or account change", async () => {
+    const { context, page } = await openPage("index.html", undefined, { activeProvider: "codex" });
+    try {
+      // 步骤1：先验证 8% 已进主窗，同时保留另一个来源和手动测试的独立提醒。
+      await page.clock.install();
+      const item = {
+        provider: "codex", scope_epoch: 0, reading_id: 1, severity: "warning", window: "weekly",
+        remaining_percent: 8, threshold_percent: 10,
+      };
+      const low = page.locator("#toast-stack .toast-pct-pill", { hasText: /^8(?:\.0)?%$/ });
+      await page.evaluate((item) => {
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", {
+          is_test: false, items: [item, { ...item, provider: "claude", remaining_percent: 9 }],
+        });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", {
+          is_test: true, items: [{ ...item, remaining_percent: 5 }],
+        });
+      }, item);
+      await page.clock.runFor(100);
+      assert.equal(await low.count(), 1);
+      // 步骤2：退出立即撤回已显示的 8%，其他来源和手动测试仍在。
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", {
+        snapshot: null, scope_epoch: 1, authentication: "signed_out", read_status: "failed",
+      }));
+      assert.equal(await low.count(), 0);
+      assert.equal(await page.locator("#toast-stack .toast-pct-pill").count(), 2);
+      // 步骤3：重新登录后的新提醒可显示；直接换号必须撤回它，同时拒收排队和迟到的旧消息。
+      await page.evaluate((item) => {
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { authentication: "signed_in", read_status: "fresh" });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", { is_test: false, items: [{ ...item, scope_epoch: 1 }] });
+      }, item);
+      await page.clock.runFor(100);
+      assert.equal(await low.count(), 1);
+      await page.evaluate((item) => {
+        const previous = { is_test: false, items: [{ ...item, scope_epoch: 1 }] };
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", previous);
+        window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { scope_epoch: 2, identity: "changed" });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert", previous);
+      }, item);
+      await page.clock.runFor(200);
+      assert.equal(await low.count(), 0);
+      assert.equal(await page.locator("#toast-stack .toast-pct-pill").count(), 2);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("applies the top-level Rust appearance event on Hover", async () => {
+    const { context, page } = await openPage("hover.html", undefined, {
+      hoverPayload: { seq: 1, theme: "dark", resolved_theme: "dark", language: "en", other_providers: [] },
+    });
+    try {
+      assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+      await page.evaluate(() => window.__TOKENBAR_E2E_EMIT__("appearance-updated", {
+        theme: "light", resolved_theme: "light",
+      }));
+      assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps Hover usage while revoking old quota and never reveals a stale Toast", async () => {
+    const old = {
+      seq: 1, language: "en", theme: "dark", resolved_theme: "dark", provider: "codex", provider_name: "Codex",
+      group_name: "Codex", primary_remaining_percent: 64, weekly: { remaining_percent: 64, resets_in: "2d" },
+      mode_kind: "quota", stale: true, fetched_at: "2026-12-24T12:00:00Z", today_tokens_formatted: "1.16M",
+      other_providers: [],
+    };
+    const hover = await openPage("hover.html", { width: 344, height: 376 }, { hoverPayload: old });
+    const emptyToast = await openPage("toast.html", { width: 364, height: 168 }, { noPendingAlert: true });
+    const delayedToast = await openPage("toast.html", { width: 364, height: 168 }, { holdPendingAlert: true });
+    try {
+      // 步骤1：冷启动历史值带标记和成功时间；未生成提醒时 Toast 不会请求显示。
+      assert.match(await hover.page.innerText("#hp-hero"), /64/);
+      assert.match(await hover.page.innerText("#hp-updated-text"), /Stale/);
+      assert.match(await hover.page.getAttribute("#hp-updated", "title"), /2026/);
+      await hover.page.evaluate((previous) => {
+        window.__TOKENBAR_E2E_EMIT__("tray-hover-preview-update", { ...previous, refreshing: true });
+      }, old);
+      assert.match(await hover.page.innerText("#hp-hero"), /64/);
+      assert.match(await hover.page.innerText("#hp-updated-text"), /Stale/);
+      await emptyToast.page.waitForFunction(() => window.__TOKENBAR_E2E_LOG__.some(({ cmd }) => cmd === "get_pending_alert"));
+      assert.equal(await emptyToast.page.evaluate(() => window.__TOKENBAR_E2E_LOG__.filter(({ cmd }) => cmd === "show_alert_toast_window").length), 0);
+      // 步骤2：退出投影取代旧额度，保留今日用量；迟到的旧 Hover 更新不能反向覆盖。
+      await hover.page.evaluate((previous) => {
+        window.__TOKENBAR_E2E_EMIT__("tray-hover-preview-update", {
+          ...previous, seq: 2, mode_kind: "error", group_name: null, stale: false, fetched_at: null,
+          primary_remaining_percent: null, weekly: null,
+        });
+        window.__TOKENBAR_E2E_EMIT__("tray-hover-preview-update", previous);
+      }, old);
+      assert.doesNotMatch(await hover.page.innerText("#hp-hero"), /\b64(?:\.0)?\b/);
+      await hover.page.evaluate((previous) => window.__TOKENBAR_E2E_EMIT__("tray-hover-preview-update", {
+        ...previous, seq: 3, stale: false, primary_remaining_percent: 83, weekly: { remaining_percent: 83 },
+      }), old);
+      assert.match(await hover.page.innerText("#hp-hero"), /\b83(?:\.0)?\b/);
+      assert.equal(await hover.page.innerText("#hp-today-tok-val"), "1.16M");
+      // 步骤3：失效事件先于旧的待发提醒返回；页面不得渲染或请求显示该提醒。
+      await delayedToast.page.waitForFunction(() => typeof window.__TOKENBAR_E2E_RELEASE_PENDING__ === "function");
+      await delayedToast.page.evaluate(async () => {
+        window.__TOKENBAR_E2E_EMIT__("quota-alert-toast-hide", { seq: 1 });
+        window.__TOKENBAR_E2E_RELEASE_PENDING__();
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      assert.doesNotMatch(await delayedToast.page.textContent("#dt-pct"), /8(?:\.0)?%/);
+      assert.equal(await delayedToast.page.evaluate(() => window.__TOKENBAR_E2E_LOG__.filter(({ cmd }) => cmd === "show_alert_toast_window").length), 0);
+      assert.deepEqual([...hover.errors, ...emptyToast.errors, ...delayedToast.errors], []);
+    } finally {
+      await Promise.all([hover.context.close(), emptyToast.context.close(), delayedToast.context.close()]);
     }
   });
 
@@ -2261,6 +2693,7 @@ describe("TokenBar UI Headless Chromium E2E", () => {
             last_error: "Official `mmx` CLI not found.",
             fetched_at: twoHoursAgoIso,
             plan: "API Balance · ¥42.80",
+            billing: "balance",
             groups: [],
           },
         },

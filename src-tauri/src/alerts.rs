@@ -46,6 +46,10 @@ pub struct QuotaAlertItem {
     pub id: String,
     #[serde(default = "default_alert_provider")]
     pub provider: String,
+    #[serde(default)]
+    pub scope_epoch: u64,
+    #[serde(default)]
+    pub reading_id: u64,
     pub group_name: String,
     pub group_short_name: String,
     pub window: QuotaWindowKind,
@@ -256,6 +260,10 @@ impl AlertTracker {
         self.notified_tier.clear();
     }
 
+    pub(crate) fn forget_provider(&mut self, provider: &str) {
+        self.notified_tier.retain(|(id, ..), _| id != provider);
+    }
+
     /// Evaluate a fresh live quota snapshot against configured thresholds.
     ///
     /// Rules:
@@ -318,6 +326,8 @@ impl AlertTracker {
                             Utc::now().timestamp_millis()
                         ),
                         provider: provider_id.to_string(),
+                        scope_epoch: 0,
+                        reading_id: 0,
                         group_name: group.name.clone(),
                         group_short_name: short,
                         window: kind,
@@ -392,6 +402,8 @@ impl AlertTracker {
                     Utc::now().timestamp_millis()
                 ),
                 provider: provider_id.to_string(),
+                scope_epoch: 0,
+                reading_id: 0,
                 group_name: group_name.to_string(),
                 group_short_name: group_short_name.to_string(),
                 window,
@@ -433,6 +445,7 @@ mod tests {
         weekly: Option<f64>,
     ) -> QuotaSnapshot {
         QuotaSnapshot {
+            billing: None,
             provider: provider.to_string(),
             source: format!("official-{provider}-cli"),
             agy_binary: format!("/usr/local/bin/{provider}"),

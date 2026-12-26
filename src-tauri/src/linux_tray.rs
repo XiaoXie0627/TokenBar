@@ -12,8 +12,13 @@ pub(super) fn summary(plan: &TrayRenderPlan, zh: bool) -> Vec<String> {
             (true, "Quota") => "额度",
             (_, label) => label,
         };
+        let history = item
+            .stale_since
+            .as_deref()
+            .map(|time| format!(" · {}", crate::tray_stale_label(time, zh)))
+            .unwrap_or_default();
         lines.push(format!(
-            "{} · {metric} {}",
+            "{} · {metric} {}{history}",
             provider_display_name(item.provider),
             item.value
         ));
@@ -234,6 +239,7 @@ mod tests {
         let mut plan = TrayRenderPlan {
             quota_items: ["codex", "claude", "kimi", "grok"]
                 .map(|provider| tray_render::TrayQuotaItem {
+                    stale_since: None,
                     provider,
                     label: "Weekly".into(),
                     value: "82%".into(),

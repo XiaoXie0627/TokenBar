@@ -490,6 +490,7 @@ pub fn fetch_qoder_quota(
                 ));
             };
             Ok(QuotaSnapshot {
+                billing: None,
                 provider: "qoder".to_string(),
                 source: QODER_LOCAL_SOURCE.to_string(),
                 agy_binary: binary_display,
@@ -505,6 +506,7 @@ pub fn fetch_qoder_quota(
         Err(err) => {
             if !has_custom && has_local_qoder_logs() {
                 return Ok(QuotaSnapshot {
+                    billing: None,
                     provider: "qoder".to_string(),
                     source: QODER_LOCAL_SOURCE.to_string(),
                     agy_binary: String::new(),

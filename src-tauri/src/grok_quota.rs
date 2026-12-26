@@ -7,6 +7,7 @@
 //!   All authentication and networking stay 100% inside the official `grok` binary.
 //! - Token analytics is scanned purely offline from `~/.grok/{sessions,archived_sessions}/*/*/updates.jsonl`.
 
+use crate::provider_state::{AuthEvidence, BillingKind, ReadFailure};
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -413,16 +414,23 @@ fn parse_available_models(init_resp: &Value) -> Vec<String> {
     out
 }
 
-fn init_is_api_key_mode(init_resp: &Value) -> bool {
-    let default_method = init_resp
-        .pointer("/result/_meta/defaultAuthMethodId")
+fn grok_rpc_meta(response: &Value) -> Option<&Value> {
+    response
+        .pointer("/result/_meta")
+        .or_else(|| response.pointer("/result/meta"))
+}
+
+fn uses_api_key(meta: Option<&Value>, field: &str) -> bool {
+    meta.and_then(|m| m.get(field))
         .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    default_method == "xai.api_key"
-        || default_method == "api_key"
-        || default_method.contains("api_key")
+        .is_some_and(|method| {
+            let mode = method.to_ascii_lowercase();
+            mode.contains("api_key") || mode.contains("apikey")
+        })
+}
+
+fn init_is_api_key_mode(init_resp: &Value) -> bool {
+    uses_api_key(grok_rpc_meta(init_resp), "defaultAuthMethodId")
 }
 
 fn format_plan_tier(raw: &str) -> String {
@@ -437,7 +445,12 @@ fn format_plan_tier(raw: &str) -> String {
 }
 
 fn parse_grok_rpc_error_message(resp: &Value) -> Option<String> {
-    let err = resp.get("error")?;
+    // 步骤1：结构化代理状态优先于通用认证文案；握手、认证、账单共用此处判定。
+    let err = resp.get("error").filter(|v| !v.is_null())?;
+    if let Some(message) = ReadFailure::rpc_proxy_message(err) {
+        return Some(message.into());
+    }
+    // 步骤2：普通错误保留 CLI 返回的诊断细节，不把未知错误码当成退出。
     let msg = err
         .get("message")
         .and_then(Value::as_str)
@@ -460,7 +473,8 @@ fn parse_grok_rpc_error_message(resp: &Value) -> Option<String> {
 }
 
 fn is_transient_transport_error(lower: &str) -> bool {
-    lower.contains("transport_")
+    !matches!(ReadFailure::from_diagnostic(lower), ReadFailure::Other)
+        || lower.contains("transport_")
         || lower.contains("error sending request")
         || lower.contains("connection")
         || lower.contains("timed out")
@@ -471,6 +485,18 @@ fn is_transient_transport_error(lower: &str) -> bool {
         || lower.contains("proxy")
         || lower.contains("eof")
         || lower.contains("lock")
+}
+
+fn is_grok_session_missing(diagnostic: &str) -> bool {
+    let lower = diagnostic.to_ascii_lowercase();
+    !is_transient_transport_error(&lower)
+        && (lower == "authentication required"
+            || lower.starts_with(
+                "authentication required: authentication required to fetch billing data",
+            )
+            || lower.contains("no cached token")
+            || lower.contains("not logged in")
+            || lower.contains("run `grok login`"))
 }
 
 fn is_auth_required_error(lower: &str) -> bool {
@@ -495,7 +521,7 @@ fn detect_non_period_grok_plan(
     config: Option<&serde_json::Map<String, Value>>,
     auth_meta: Option<&Value>,
     base_plan: Option<String>,
-) -> Option<String> {
+) -> Option<(String, BillingKind)> {
     let has_true_flag = |keys: &[&str]| {
         keys.iter().any(|k| {
             config
@@ -519,16 +545,16 @@ fn detect_non_period_grok_plan(
     };
 
     if has_true_flag(&["is_organization_principal", "isOrganizationPrincipal"]) {
-        return Some(match base_plan {
+        return Some((match base_plan {
             Some(p) => format!("{p} · Organization"),
             None => "Grok Organization".to_string(),
-        });
+        }, BillingKind::NoPersonalQuota));
     }
     if has_true_flag(&["is_team_principal", "isTeamPrincipal"]) {
-        return Some(match base_plan {
+        return Some((match base_plan {
             Some(p) => format!("{p} · Team"),
             None => "Grok Team".to_string(),
-        });
+        }, BillingKind::NoPersonalQuota));
     }
     if has_present_field(&[
         "prepaidBalance",
@@ -536,13 +562,16 @@ fn detect_non_period_grok_plan(
         "onDemandCap",
         "on_demand_cap",
     ]) {
-        return Some(match base_plan {
+        return Some((match base_plan {
             Some(p) => format!("{p} · Prepaid"),
             None => "Prepaid Credits".to_string(),
-        });
+        }, BillingKind::Unknown));
     }
     if has_true_flag(&["backend_billed", "backendBilled"]) {
-        return Some(base_plan.unwrap_or_else(|| "API Billing".to_string()));
+        return Some((
+            base_plan.unwrap_or_else(|| "API Billing".to_string()),
+            BillingKind::Unknown,
+        ));
     }
     None
 }
@@ -558,6 +587,7 @@ fn build_grok_snapshot(
 ) -> Result<QuotaSnapshot, String> {
     if init_api_key_mode {
         return Ok(QuotaSnapshot {
+            billing: Some(BillingKind::ApiKey),
             provider: "grok".to_string(),
             source: "official-grok-cli".to_string(),
             agy_binary: grok_binary.to_string(),
@@ -584,21 +614,13 @@ fn build_grok_snapshot(
         return Err(format!("Grok CLI authentication check failed: {err_msg}"));
     }
 
-    let auth_meta = auth_resp
-        .pointer("/result/_meta")
-        .or_else(|| auth_resp.pointer("/result/meta"));
+    let auth_meta = grok_rpc_meta(auth_resp);
     let account = auth_meta
         .and_then(|m| m.get("email"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    let auth_mode = auth_meta
-        .and_then(|m| m.get("auth_mode"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
     let auth_tier = auth_meta
         .and_then(|m| m.get("subscription_tier"))
         .and_then(Value::as_str)
@@ -606,8 +628,9 @@ fn build_grok_snapshot(
         .filter(|s| !s.is_empty())
         .map(format_plan_tier);
 
-    if auth_mode.contains("api_key") || auth_mode.contains("apikey") {
+    if uses_api_key(auth_meta, "auth_mode") {
         return Ok(QuotaSnapshot {
+            billing: Some(BillingKind::ApiKey),
             provider: "grok".to_string(),
             source: "official-grok-cli".to_string(),
             agy_binary: grok_binary.to_string(),
@@ -629,6 +652,7 @@ fn build_grok_snapshot(
                 None => "Grok Team".to_string(),
             };
             return Ok(QuotaSnapshot {
+                billing: Some(BillingKind::NoPersonalQuota),
                 provider: "grok".to_string(),
                 source: "official-grok-cli".to_string(),
                 agy_binary: grok_binary.to_string(),
@@ -669,10 +693,11 @@ fn build_grok_snapshot(
         .and_then(Value::as_object);
 
     if period_opt.is_none() {
-        if let Some(non_period_plan) =
+        if let Some((non_period_plan, billing)) =
             detect_non_period_grok_plan(result, config_opt, auth_meta, plan.clone())
         {
             return Ok(QuotaSnapshot {
+                billing: Some(billing),
                 provider: "grok".to_string(),
                 source: "official-grok-cli".to_string(),
                 agy_binary: grok_binary.to_string(),
@@ -753,6 +778,7 @@ fn build_grok_snapshot(
     };
 
     Ok(QuotaSnapshot {
+        billing: None,
         provider: "grok".to_string(),
         source: "official-grok-cli".to_string(),
         agy_binary: grok_binary.to_string(),
@@ -769,6 +795,7 @@ fn build_grok_snapshot(
 pub fn fetch_grok_quota(
     custom_path: Option<&str>,
     timeout: Duration,
+    evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
     let grok_path = find_grok_binary(custom_path)?;
     let grok_str = grok_path.to_string_lossy().into_owned();
@@ -853,6 +880,13 @@ pub fn fetch_grok_quota(
             }),
         )?;
         let init_resp = wait_for_response(&rx, 1, deadline)?;
+        // 步骤1：初始化阶段的代理拒绝也要保留，不能在后续认证时被管道错误覆盖。
+        if let Some(message) = parse_grok_rpc_error_message(&init_resp)
+            .as_deref()
+            .and_then(ReadFailure::safe_transport_message)
+        {
+            return Err(format!("Grok CLI initialization failed: {message}"));
+        }
         let cli_version = init_resp
             .pointer("/result/_meta/agentVersion")
             .and_then(Value::as_str)
@@ -863,6 +897,7 @@ pub fn fetch_grok_quota(
 
         // Fast-path: real `grok` CLI exposes `defaultAuthMethodId == "xai.api_key"` when using XAI_API_KEY.
         if init_is_api_key_mode(&init_resp) {
+            evidence.not_required();
             return build_grok_snapshot(
                 &grok_str,
                 cli_version,
@@ -887,7 +922,11 @@ pub fn fetch_grok_quota(
         )?;
         let auth_resp = wait_for_response(&rx, 2, deadline)?;
 
-        if parse_grok_rpc_error_message(&auth_resp).is_some() {
+        // 步骤2：从 authenticate 的官方账号元数据独立记录身份，额度失败也能识别换号。
+        if let Some(err) = parse_grok_rpc_error_message(&auth_resp) {
+            if is_grok_session_missing(&err) {
+                evidence.signed_out();
+            }
             return build_grok_snapshot(
                 &grok_str,
                 cli_version,
@@ -898,12 +937,9 @@ pub fn fetch_grok_quota(
                 Utc::now(),
             );
         }
-        let auth_mode = auth_resp
-            .pointer("/result/_meta/auth_mode")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if auth_mode.contains("api_key") || auth_mode.contains("apikey") {
+        let auth_meta = grok_rpc_meta(&auth_resp);
+        if uses_api_key(auth_meta, "auth_mode") {
+            evidence.not_required();
             return build_grok_snapshot(
                 &grok_str,
                 cli_version,
@@ -915,6 +951,14 @@ pub fn fetch_grok_quota(
             );
         }
 
+        if let Some(email) = auth_meta
+            .and_then(|meta| meta.get("email"))
+            .and_then(Value::as_str)
+        {
+            evidence.signed_in(Some(email));
+        }
+
+        // 步骤3：无账号信息且官方账单明确要求认证，才把空 authenticate 响应确认为退出。
         send_jsonrpc(
             &mut stdin,
             &json!({
@@ -925,6 +969,12 @@ pub fn fetch_grok_quota(
             }),
         )?;
         let billing_resp = wait_for_response(&rx, 3, deadline)?;
+        if evidence.scope.is_none()
+            && parse_grok_rpc_error_message(&billing_resp)
+                .is_some_and(|err| is_grok_session_missing(&err))
+        {
+            evidence.signed_out();
+        }
 
         build_grok_snapshot(
             &grok_str,
@@ -1443,6 +1493,43 @@ mod tests {
     use std::io::Cursor;
 
     #[test]
+    fn structured_proxy_authentication_is_not_a_missing_grok_session() {
+        // 步骤1：同时覆盖数值和字符串状态码，均优先于退出提示。
+        for (field, code) in ["code", "status", "statusCode"]
+            .into_iter()
+            .flat_map(|field| [json!(407), json!("407")].map(|code| (field, code)))
+        {
+            let mut proxy =
+                json!({"error": {"code": -32000, "message": "Authentication required"}});
+            proxy["error"][field] = code;
+            let diagnostic = parse_grok_rpc_error_message(&proxy).unwrap();
+            assert_eq!(
+                ReadFailure::from_diagnostic(&diagnostic),
+                ReadFailure::ProxyAuthentication
+            );
+            assert!(!is_grok_session_missing(&diagnostic));
+            // 步骤2：认证与账单组装必须保留一致的代理错误类型。
+            let empty_auth = json!({"result": {}});
+            for (auth, billing) in [(&proxy, &Value::Null), (&empty_auth, &proxy)] {
+                let err = build_grok_snapshot(
+                    "/synthetic/grok",
+                    None,
+                    vec![],
+                    false,
+                    auth,
+                    billing,
+                    Utc::now(),
+                )
+                .unwrap_err();
+                assert_eq!(
+                    ReadFailure::from_diagnostic(&err),
+                    ReadFailure::ProxyAuthentication
+                );
+            }
+        }
+    }
+
+    #[test]
     fn parses_billing_response_with_omitted_zero_percent_and_partial_usage() {
         let now = DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
             .unwrap()
@@ -1560,6 +1647,7 @@ mod tests {
                 .expect("api key mode");
         assert_eq!(api_snap.plan.as_deref(), Some("API Key"));
         assert!(api_snap.groups.is_empty());
+        assert_eq!(api_snap.billing, Some(BillingKind::ApiKey));
 
         // Real grok v1.0.98 logged-out flow: authenticate returns `{}` and billing returns `Authentication required`
         let empty_auth = json!({ "jsonrpc": "2.0", "id": 2, "result": {} });
@@ -1807,7 +1895,8 @@ mod tests {
     #[test]
     #[ignore = "runs against real local `grok` CLI and `~/.grok/sessions`"]
     fn live_smoke_fetch_and_scan_grok() {
-        let snap = fetch_grok_quota(None, Duration::from_secs(15)).expect("live grok quota");
+        let snap = fetch_grok_quota(None, Duration::from_secs(15), &mut AuthEvidence::default())
+            .expect("live grok quota");
         println!("GROK LIVE SNAPSHOT: {snap:#?}");
         assert_eq!(snap.provider, "grok");
         let cutoff_date = Local::now().date_naive() - chrono::Duration::days(365);

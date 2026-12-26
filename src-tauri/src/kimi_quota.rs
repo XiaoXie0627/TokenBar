@@ -6,6 +6,7 @@
 //!   All authentication and networking stay 100% inside the official `kimi` binary.
 //! - Token analytics is scanned purely offline from `~/.kimi-code/sessions/*/*/agents/*/wire.jsonl`.
 
+use crate::provider_state::{AuthEvidence, ReadFailure};
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use regex::Regex;
@@ -459,6 +460,7 @@ impl Drop for PtyChildGuard {
 
 #[derive(Debug, Clone, PartialEq)]
 struct ParsedKimiUsage {
+    billing: crate::provider_state::BillingKind,
     cli_version: Option<String>,
     model_name: Option<String>,
     plan: Option<String>,
@@ -522,17 +524,16 @@ fn parse_window_line(line: &str) -> Option<QuotaWindow> {
 }
 
 fn is_kimi_auth_error_screen(lower: &str) -> bool {
-    lower.contains("oauth login expired")
-        || lower.contains("llm not set")
-        || lower.contains("send /login")
-        || lower.contains("run /login")
-        || lower.contains("re-login required")
-        || lower.contains("authorization failed")
-        || lower.contains("not logged in")
-        || lower.contains("please login")
-        || lower.contains("authenticate with kimi")
-        || lower.contains("login with kimi")
-        || lower.contains("run `kimi login`")
+    matches!(ReadFailure::from_diagnostic(lower), ReadFailure::Other)
+        && (lower.contains("oauth login expired")
+            || lower.contains("send /login")
+            || lower.contains("run /login")
+            || lower.contains("re-login required")
+            || lower.contains("not logged in")
+            || lower.contains("please login")
+            || lower.contains("authenticate with kimi")
+            || lower.contains("login with kimi")
+            || lower.contains("run `kimi login`"))
 }
 
 fn clean_box_line(line: &str) -> String {
@@ -680,6 +681,7 @@ fn parse_kimi_usage_screen(screen: &str) -> Result<ParsedKimiUsage, String> {
                 && !screen_lower.contains("error"))
         {
             return Ok(ParsedKimiUsage {
+                billing: crate::provider_state::BillingKind::ApiKey,
                 cli_version,
                 model_name,
                 plan: Some("API Key".to_string()),
@@ -689,6 +691,7 @@ fn parse_kimi_usage_screen(screen: &str) -> Result<ParsedKimiUsage, String> {
         }
         if screen_lower.contains("no usage data available") {
             return Ok(ParsedKimiUsage {
+                billing: crate::provider_state::BillingKind::Unknown,
                 cli_version,
                 model_name,
                 plan: plan.or_else(|| Some("Free".to_string())),
@@ -700,6 +703,7 @@ fn parse_kimi_usage_screen(screen: &str) -> Result<ParsedKimiUsage, String> {
     }
 
     Ok(ParsedKimiUsage {
+        billing: crate::provider_state::BillingKind::Percentage,
         cli_version,
         model_name,
         plan,
@@ -727,7 +731,11 @@ fn extract_dsr_count(buf: &mut Vec<u8>, chunk: &[u8]) -> usize {
 }
 
 /// Fetch live Kimi Code subscription quota via official `kimi` PTY `/usage` (zero OAuth).
-pub fn fetch_kimi_quota(custom_path: Option<&str>, timeout: Duration) -> Result<QuotaSnapshot, String> {
+pub fn fetch_kimi_quota(
+    custom_path: Option<&str>,
+    timeout: Duration,
+    evidence: &mut AuthEvidence,
+) -> Result<QuotaSnapshot, String> {
     let binary = find_kimi_binary(custom_path)?;
     let sandbox = kimi_sandbox_dir();
     let proxy_plan = crate::cli_proxy::resolve_cli_proxy_plan();
@@ -859,6 +867,7 @@ pub fn fetch_kimi_quota(custom_path: Option<&str>, timeout: Duration) -> Result<
 
         // Detect unauthenticated / expired OAuth startup screens immediately instead of hanging 22s.
         if is_kimi_auth_error_screen(&lower) {
+            evidence.signed_out();
             return Err(
                 "Kimi Code CLI is not signed in. Run `kimi` and send `/login` in your terminal."
                     .to_string(),
@@ -988,6 +997,7 @@ pub fn fetch_kimi_quota(custom_path: Option<&str>, timeout: Duration) -> Result<
     };
 
     Ok(QuotaSnapshot {
+        billing: Some(parsed.billing),
         provider: "kimi".to_string(),
         source: "official-kimi-cli".to_string(),
         agy_binary: binary.to_string_lossy().into_owned(),
@@ -1353,6 +1363,10 @@ mod tests {
         let api_key_screen = "╭ Usage ╮\n│ Usage endpoint not available for this provider │\n╰───────╯\n";
         let api_parsed = parse_kimi_usage_screen(api_key_screen).expect("api key screen should return Ok");
         assert_eq!(api_parsed.plan.as_deref(), Some("API Key"));
+        assert_eq!(
+            api_parsed.billing,
+            crate::provider_state::BillingKind::ApiKey
+        );
         assert!(api_parsed.five_hour.is_none());
         assert!(api_parsed.weekly.is_none());
 
@@ -1383,7 +1397,8 @@ mod tests {
     #[test]
     #[ignore = "runs against real local ~/.kimi-code/bin/kimi and ~/.kimi-code/sessions"]
     fn live_smoke_fetch_and_scan_kimi() {
-        let snap = fetch_kimi_quota(None, Duration::from_secs(20)).expect("live kimi quota");
+        let snap = fetch_kimi_quota(None, Duration::from_secs(20), &mut AuthEvidence::default())
+            .expect("live kimi quota");
         println!("KIMI LIVE SNAPSHOT: {snap:#?}");
         assert_eq!(snap.provider, "kimi");
         let cutoff = Local::now().date_naive() - chrono::Duration::days(30);
