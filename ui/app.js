@@ -6785,15 +6785,15 @@
     }, 190);
   }
 
-  function isRevokedQuotaAlert(provider, epoch, readingId) {
-    const current = state.view?.providers?.[provider];
-    return current?.read_status !== "fresh" || current.scope_epoch !== epoch || current.reading_id !== readingId;
+  function isRevokedQuotaAlert(item) {
+    const current = state.view?.providers?.[item.provider];
+    return current?.read_status !== "fresh" || current.scope_epoch !== item.scope_epoch || current.reading_id !== item.reading_id;
   }
 
   function revokeQuotaToasts() {
     // 步骤1：视图标旧或确认了新读数后，立即撤下已经显示的旧提醒，不保留退场动画。
-    for (const el of $("toast-stack")?.querySelectorAll("[data-quota-scope-epoch]") || []) {
-      if (isRevokedQuotaAlert(el.dataset.quotaProvider, Number(el.dataset.quotaScopeEpoch), Number(el.dataset.quotaReadingId))) {
+    for (const el of $("toast-stack")?.querySelectorAll(".toast-item") || []) {
+      if (el._quotaAlert && isRevokedQuotaAlert(el._quotaAlert)) {
         clearTimeout(el._dismissTimer);
         el.remove();
       }
@@ -6803,7 +6803,7 @@
   function pushQuotaToast(item, isTest) {
     const stack = $("toast-stack");
     // 步骤1：动画错峰或跨 IPC 迟到的提醒，真正进栈前再核对代际。
-    if (!stack || !item || (!isTest && isRevokedQuotaAlert(item.provider, item.scope_epoch, item.reading_id))) return;
+    if (!stack || !item || (!isTest && isRevokedQuotaAlert(item))) return;
 
     while (stack.children.length >= MAX_VISIBLE_TOASTS) {
       dismissToast(stack.firstElementChild);
@@ -6837,12 +6837,8 @@
 
     const el = document.createElement("div");
     el.className = `toast-item ${isCritical ? "severity-critical" : "severity-warning"}`;
-    // 步骤2：只记录真实提醒的来源和代际，方便视图更新时定向撤销。
-    if (!isTest && Number.isSafeInteger(item.scope_epoch)) {
-      el.dataset.quotaProvider = item.provider;
-      el.dataset.quotaScopeEpoch = String(item.scope_epoch);
-      el.dataset.quotaReadingId = String(item.reading_id);
-    }
+    // 步骤2：仅真实提醒关联原始条目，视图更新时复用同一判定，无须从 DOM 还原代际。
+    if (!isTest) el._quotaAlert = item;
     el.setAttribute("role", "status");
     el.style.setProperty("--toast-duration", `${TOAST_DURATION_MS}ms`);
 

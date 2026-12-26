@@ -7,6 +7,7 @@ use super::{
     ProviderQuotaState, ProviderRuntimeState, QuotaAlertPayload, QuotaSnapshot, ReadFailure,
     ReadStatus, RefreshOrigin, SharedState, PROVIDER_ANTIGRAVITY, PROVIDER_DSH,
 };
+use crate::alerts::QuotaAlertItem;
 use chrono::{DateTime, Utc};
 use std::time::Instant;
 
@@ -225,21 +226,31 @@ impl SharedState {
         self.toast_seq
     }
 
-    fn remove_pending_provider_alerts(&mut self, provider: &str) -> Option<ToastReplacement> {
-        // 步骤1：只移除已失效或标旧的真实提醒，保留其他来源及独立的手动测试。
-        let pending = self.pending_toast_alert.as_mut()?;
-        if pending.is_test || !pending.items.iter().any(|item| item.provider == provider) {
+    fn prune_pending_toast(
+        &mut self,
+        mut keep: impl FnMut(&Self, &QuotaAlertItem) -> bool,
+    ) -> Option<ToastReplacement> {
+        // 步骤1：只过滤真实提醒；若正文没变，保留原序号和正在进行的绘制。
+        let mut pending = self.pending_toast_alert.take()?;
+        let count = pending.items.len();
+        if !pending.is_test {
+            pending.items.retain(|item| keep(self, item));
+        }
+        if pending.items.len() == count {
+            self.pending_toast_alert = Some(pending);
             return None;
         }
-        pending.items.retain(|item| item.provider != provider);
-        // 步骤2：撤销旧序号（包括已经排队的显示）；有其他来源时分配新序号。
-        let pending = self.pending_toast_alert.take().unwrap();
+        // 步骤2：旧序号已绑定旧正文，部分失效也必须重新分配序号并等待新帧。
         let old_seq = pending.seq;
         let replacement = (!pending.items.is_empty()).then(|| self.replace_pending_toast(pending));
         Some(ToastReplacement {
             old_seq,
             replacement,
         })
+    }
+
+    pub(super) fn revalidate_pending_toast(&mut self) -> Option<ToastReplacement> {
+        self.prune_pending_toast(Self::can_dispatch_alert)
     }
 
     pub(super) fn current_pending_alert(&self) -> Option<QuotaAlertPayload> {
@@ -256,30 +267,23 @@ impl SharedState {
             payload.items.retain(|item| {
                 *eligible
                     .entry((item.provider.clone(), item.scope_epoch, item.reading_id))
-                    .or_insert_with(|| {
-                        self.can_dispatch_alert(&item.provider, item.scope_epoch, item.reading_id)
-                    })
+                    .or_insert_with(|| self.can_dispatch_alert(item))
             });
         }
         // 步骤2：只交付仍有效的条目，空载荷不打开窗口，也不转发到主窗。
         (!payload.items.is_empty()).then_some(payload)
     }
 
-    pub(super) fn can_dispatch_alert(
-        &self,
-        provider: &str,
-        scope_epoch: u64,
-        reading_id: u64,
-    ) -> bool {
-        self.providers.get(provider).is_some_and(|entry| {
-            entry.scope_epoch == scope_epoch
-                && entry.reading_id == reading_id
+    pub(super) fn can_dispatch_alert(&self, item: &QuotaAlertItem) -> bool {
+        self.providers.get(&item.provider).is_some_and(|entry| {
+            entry.scope_epoch == item.scope_epoch
+                && entry.reading_id == item.reading_id
                 && entry.observed_auth.authentication != Authentication::SignedOut
                 && entry.snapshot.is_some()
                 && ReadStatus::for_reading(
                     entry.snapshot.as_ref(),
                     entry.read_failure.is_some() || entry.last_error.is_some(),
-                    super::current_availability(provider, &self.settings),
+                    super::current_availability(&item.provider, &self.settings),
                 ) == ReadStatus::Fresh
         })
     }
@@ -363,10 +367,8 @@ impl SharedState {
                 Ok(snapshot)
             }
         });
-        // 步骤3：读取失败也要撤销待发提醒；不改变账号范围或重置该账号的阈值历史。
-        let toast_replacement = (invalidated || res.is_err())
-            .then(|| self.remove_pending_provider_alerts(provider_id))
-            .flatten();
+        // 步骤3：失败会标旧，成功也会替换读数；两者都撤销旧提醒，但不重置同账号的阈值历史。
+        let toast_replacement = self.prune_pending_toast(|_, item| item.provider != provider_id);
         // 步骤4：只把新读取交给提醒和持久化；旧值与离线用量始终分开。
         let payload = match res {
             Ok(mut snapshot) => {

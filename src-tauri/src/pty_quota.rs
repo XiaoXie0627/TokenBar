@@ -696,8 +696,9 @@ fn pump_vt_until<F>(
     mut predicate: F,
 ) -> bool
 where
-    F: FnMut(&str) -> bool,
+    F: FnMut(&str, bool) -> bool,
 {
+    // 步骤1：处理终端输出并回复查询，只有读端关闭才把这一帧标为终态。
     while Instant::now() < deadline {
         let wait = deadline
             .saturating_duration_since(Instant::now())
@@ -708,14 +709,17 @@ where
                 vt.process(&bytes);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return predicate(&vt.screen().contents(), true)
+            }
         }
         let screen = vt.screen().contents();
-        if predicate(&screen) {
+        if predicate(&screen, false) {
             return true;
         }
     }
-    predicate(&vt.screen().contents())
+    // 步骤2：等待截止仍可能有后续输出，不能把超时当作进程已退出。
+    predicate(&vt.screen().contents(), false)
 }
 
 /// Guard against `agy` startup race where "You are currently not signed in" briefly flashes
@@ -1212,7 +1216,7 @@ fn try_fetch_headless_usage(
 ) -> HeadlessUsageOutcome {
     let proxy_plan = crate::cli_proxy::resolve_cli_proxy_plan();
 
-    // Run `agy --version` concurrently with `agy usage --json` so version detection adds 0ms.
+    // 步骤1：在同一代理方案下并行查询版本和用量，版本失败不阻塞额度读取。
     let ver_path = agy_path.to_path_buf();
     let ver_sandbox = sandbox_dir.to_path_buf();
     let ver_proxy = proxy_plan.clone();
@@ -1230,6 +1234,7 @@ fn try_fetch_headless_usage(
         .and_then(|(_, out, _)| parse_agy_cli_version(&out))
     });
 
+    // 步骤2：用量命令无法完成时回退 PTY；成功响应先记录身份，即使随后发现额度缺失。
     let usage_timeout = timeout.min(Duration::from_secs(15));
     let Ok((_ok, stdout, stderr)) = run_agy_headless_command(
         agy_path,
@@ -1248,6 +1253,7 @@ fn try_fetch_headless_usage(
     }
 
     let combined = format!("{stdout}\n{stderr}");
+    // 步骤3：明确退出、代理或超时单独交付；其余不支持或解析失败交给 PTY。
     if is_headless_auth_error(&combined) {
         return HeadlessUsageOutcome::AuthError(
             "`agy` is not signed in. Open Terminal and run `agy` to complete official sign-in."
@@ -1454,7 +1460,7 @@ fn fetch_agy_in(
     timeout: Duration,
     evidence: &mut AuthEvidence,
 ) -> Result<QuotaSnapshot, String> {
-    // 步骤1：先尝试无头查询，只有明确不支持时才需要 PTY。
+    // 步骤1：先尝试无头查询，命令不可用或无法解析有效额度时可回退 PTY。
     let agy_display = agy_path.to_string_lossy().into_owned();
     let _ = fs::create_dir_all(sandbox_dir);
 
@@ -1473,7 +1479,7 @@ fn fetch_agy_in(
         HeadlessUsageOutcome::FallbackToPty => {}
     }
 
-    // 步骤3：旧版缺少无头命令时交给 PTY；不支持设置参数才重试简化入口。
+    // 步骤3：沿用无头查询的身份进入 PTY；不支持设置参数才重试简化入口。
     let pty_timeout = overall_deadline
         .saturating_duration_since(Instant::now())
         .max(Duration::from_secs(6).min(timeout));
@@ -1496,6 +1502,16 @@ fn fetch_agy_in(
             evidence,
         ),
         Err(err) => Err(err),
+    }
+}
+
+fn record_agy_session(evidence: &mut AuthEvidence, account: Option<&str>) {
+    // 步骤1：交由认证域校验本次 CLI 字段；展示名或空值只能说明登录，不能确认范围。
+    let mut observed = AuthEvidence::default();
+    observed.signed_in(account);
+    // 步骤2：只允许可靠邮箱替换同次查询已确认的范围，不能让 PTY 展示名抹掉无头证据。
+    if observed.scope.is_some() || evidence.scope.is_none() {
+        *evidence = observed;
     }
 }
 
@@ -1597,7 +1613,7 @@ fn fetch_live_quota_once(
             &mut vt,
             &mut dsr_tail,
             startup_deadline,
-            |screen| {
+            |screen, _| {
                 is_prompt_ready(screen)
                     || screen.contains("Do you trust the contents")
                     || should_confirm_signed_out(
@@ -1636,7 +1652,7 @@ fn fetch_live_quota_once(
                 &mut vt,
                 &mut dsr_tail,
                 trust_deadline,
-                |screen| {
+                |screen, _| {
                     is_prompt_ready(screen)
                         || should_confirm_signed_out(
                             screen,
@@ -1689,7 +1705,7 @@ fn fetch_live_quota_once(
         // 步骤1：提示符就绪不保证已登录。两轮等待共用防抖计时，短暂提示或代理错误不算退出。
         signed_out_first_seen = None;
         let mut signed_out = false;
-        let mut usage_finished = |screen: &str| {
+        let mut usage_finished = |screen: &str, eof: bool| {
             if quota_output_ready(screen) {
                 return true;
             }
@@ -1699,6 +1715,12 @@ fn fetch_live_quota_once(
                 Instant::now(),
                 &mut signed_out_first_seen,
             );
+            // 命令提交后的明确末行随 EOF 定格，不必再等防抖；启动残留与代理诊断仍不算退出。
+            if eof && signed_out_first_seen.is_some() {
+                signed_out |= screen.trim_end().lines().last().is_some_and(|line| {
+                    line.trim().trim_end_matches('.') == "You are currently not signed in"
+                });
+            }
             signed_out
         };
         let mut loaded = pump_vt_until(
@@ -1725,7 +1747,7 @@ fn fetch_live_quota_once(
                 &mut usage_finished,
             );
         }
-        // 步骤2：只有持续的明确退出才撤销范围；传输失败和一般超时保留已观察的身份。
+        // 步骤2：持续或终态的明确退出才撤销范围；传输失败和一般超时保留已观察的身份。
         if signed_out {
             evidence.signed_out();
             return Err(format_usage_timeout_error(&vt.screen().contents()));
@@ -1752,7 +1774,7 @@ fn fetch_live_quota_once(
             &mut vt,
             &mut dsr_tail,
             meta_deadline,
-            |_| {
+            |_, _| {
                 if Instant::now() < min_drain_until {
                     return false;
                 }
@@ -1771,14 +1793,17 @@ fn fetch_live_quota_once(
         let mut snap = parse_usage_screen(&final_screen, Some(&banner_screen), agy_display)
             .or_else(|_| parse_usage_screen(&ready_screen, Some(&banner_screen), agy_display))?;
 
+        // 步骤3：展示名与范围独立，成功页保留原标签，另收取 statusLine 的官方邮箱。
+        record_agy_session(evidence, snap.account.as_deref());
         if has_statusline {
             if let Ok(raw) = fs::read_to_string(&capture_path) {
                 let meta = parse_statusline_stream(&raw);
                 if meta.plan_tier.is_some() {
                     snap.plan = meta.plan_tier;
                 }
-                if snap.account.is_none() && meta.email.is_some() {
-                    snap.account = meta.email;
+                if let Some(email) = meta.email {
+                    record_agy_session(evidence, Some(&email));
+                    snap.account.get_or_insert(email);
                 }
                 if snap.cli_version.is_none() && meta.version.is_some() {
                     snap.cli_version = meta.version;
@@ -1786,13 +1811,10 @@ fn fetch_live_quota_once(
             }
         }
 
-        if evidence.scope.is_none() || snap.account.is_some() {
-            evidence.signed_in(snap.account.as_deref());
-        }
         Ok(snap)
     })();
 
-    // 步骤3：即使启动、等待或解析失败，也在清理前收取本轮 statusLine 的官方邮箱；明确退出优先。
+    // 步骤4：即使启动、等待或解析失败，也在清理前收取本轮 statusLine 的官方邮箱；明确退出优先。
     if result.is_err()
         && _settings_guard.is_some()
         && evidence.authentication != crate::provider_state::Authentication::SignedOut
@@ -1801,7 +1823,7 @@ fn fetch_live_quota_once(
             .ok()
             .and_then(|raw| parse_statusline_stream(&raw).email)
         {
-            evidence.signed_in(Some(&email));
+            record_agy_session(evidence, Some(&email));
         }
     }
     drop(rx);
@@ -1855,6 +1877,93 @@ printf 'Loading quota summary...\r\n'
             let mut expected = AuthEvidence::default();
             expected.signed_in(Some("new@synthetic.invalid"));
             assert!(evidence.scope == expected.scope, "headless={headless}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_pty_display_label_cannot_override_reliable_email() {
+        for (headless, statusline) in [(true, true), (true, false), (false, true), (false, false)] {
+            // 步骤1：旧范围为 A，无头空组和 statusLine 可各自给出 B；成功页始终只显示 Team。
+            let mut runtime = crate::ProviderRuntimeState::default();
+            let mut old = AuthEvidence::default();
+            old.signed_in(Some("a@synthetic.invalid"));
+            runtime.observed_auth.observe(old);
+            let dir = crate::workspace_test_dir("tokenbar-agy-label-");
+            let json = if headless {
+                r#"{"status":"SUCCESS","command":{"data":{"email":"b@synthetic.invalid","groups":[]}}}"#
+            } else {
+                "{}"
+            };
+            let meta = if statusline {
+                r#"{"email":"b@synthetic.invalid"}"#
+            } else {
+                "{}"
+            };
+            let script = format!(
+                r#"
+case "$1" in
+  --version) exit 0;;
+  usage) printf '%s\n' '{json}'; exit 0;;
+esac
+printf '%s\n' '{meta}' >> "sl-${{2##*/sl-cfg-}}"
+printf '? for shortcuts\r\n'
+IFS= read -r line
+printf '%s\r\n' 'Models & Quota' 'Account: Team' 'GEMINI MODELS' 'Weekly Limit Remaining' '[████] 90%' 'Five Hour Limit Remaining' '[████] 80%' 'Within each group,'
+"#
+            );
+            let binary = crate::synthetic_cli(&dir, "agy", &script);
+            // 步骤2：真实读取后提交认证证据，任一可靠邮箱都必须升代际，仅有展示名则不猜换号。
+            let mut evidence = AuthEvidence::default();
+            let result = fetch_agy_in(&binary, &dir, Duration::from_secs(4), &mut evidence);
+            assert_eq!(result.as_ref().unwrap().account.as_deref(), Some("Team"));
+            runtime.observe_probe(&result, evidence);
+            assert_eq!(
+                runtime.scope_epoch,
+                u64::from(headless || statusline),
+                "headless={headless} statusline={statusline}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agy_usage_eof_distinguishes_terminal_sign_out_from_startup_and_proxy() {
+        use crate::provider_state::Authentication;
+        let logout = "You are currently not signed in.";
+        for (banner, response, expected) in [
+            (logout, "", Authentication::Unknown),
+            (
+                "",
+                "HTTP 407\r\nYou are currently not signed in.",
+                Authentication::Unknown,
+            ),
+            ("", logout, Authentication::SignedOut),
+        ] {
+            // 步骤1：旧版 CLI 先进入提示符，读取 /usage 后输出最后一帧并立即关闭 PTY。
+            let dir = crate::workspace_test_dir("tokenbar-agy-eof-");
+            let script = format!(
+                r#"
+case "$1" in
+  --version|usage) exit 1;;
+esac
+printf '%s\r\n? for shortcuts\r\n' '{banner}'
+IFS= read -r line
+printf '%s\r\n' '{response}'
+"#
+            );
+            let binary = crate::synthetic_cli(&dir, "agy", &script);
+            // 步骤2：只有本次命令的明确退出终态才撤销账号；残留横幅与代理错误都不是退出。
+            let mut evidence = AuthEvidence::default();
+            let error =
+                fetch_agy_in(&binary, &dir, Duration::from_secs(4), &mut evidence).unwrap_err();
+            assert_eq!(evidence.authentication, expected, "{banner} / {response}");
+            if response.contains("407") {
+                assert_eq!(
+                    ReadFailure::from_diagnostic(&error),
+                    ReadFailure::ProxyAuthentication
+                );
+            }
         }
     }
 

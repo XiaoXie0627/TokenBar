@@ -2306,11 +2306,14 @@ fn present_pending_toast(app: &AppHandle, state: &AppStateHandle, target_seq: u6
             );
             position_alert_toast(&existing);
             // Wait for `toast.js` to render & invoke `show_alert_toast_window(seq)` to avoid stale-frame flash.
-            let guard = state_clone.inner.0.lock().unwrap();
-            if let Some(payload) = guard
-                .current_pending_alert()
-                .filter(|p| p.seq == target_seq)
-            {
+            let mut guard = state_clone.inner.0.lock().unwrap();
+            if guard.pending_toast_alert.as_ref().map(|p| p.seq) != Some(target_seq) {
+                return;
+            }
+            if let Some(change) = guard.revalidate_pending_toast() {
+                drop(guard);
+                refresh_pruned_toast(&app_clone, &state_clone, change);
+            } else if let Some(payload) = &guard.pending_toast_alert {
                 let _ = app_clone.emit_to(TOAST_WINDOW_LABEL, "quota-alert-toast", payload);
             }
             return;
@@ -4733,8 +4736,11 @@ async fn test_quota_alert(
 
 #[tauri::command]
 fn get_pending_alert(state: State<'_, AppStateHandle>) -> Option<QuotaAlertPayload> {
-    let guard = state.inner.0.lock().unwrap();
-    guard.current_pending_alert().map(|mut payload| {
+    // 步骤1：首次加载也按有效正文分配序号；窗口直接接收最新载荷，不复用过滤前的序号。
+    let mut guard = state.inner.0.lock().unwrap();
+    guard.revalidate_pending_toast();
+    // 步骤2：附加当前主题供首次绘制，显示前仍需再验一次。
+    guard.pending_toast_alert.clone().map(|mut payload| {
         payload.theme = guard.settings.theme.clone();
         payload.resolved_theme = guard.effective_theme();
         payload
@@ -4859,13 +4865,17 @@ fn show_alert_toast_window(
             .get_webview_window("main")
             .map(|w| is_main_window_effectively_visible_here(&w))
             .unwrap_or(false);
-        let pending_seq = state_clone
-            .inner
-            .0
-            .lock()
-            .unwrap()
-            .current_pending_alert()
-            .map(|p| p.seq);
+        // 步骤1：首帧绘制期间 CLI 可能消失。旧正文哪怕只失效一项，也要撤销旧帧并重绘。
+        let mut guard = state_clone.inner.0.lock().unwrap();
+        if let Some(change) = guard.revalidate_pending_toast() {
+            drop(guard);
+            drop(_delivery);
+            refresh_pruned_toast(&app_clone, &state_clone, change);
+            return;
+        }
+        // 步骤2：仅在正文未变且序号匹配时显示，提交锁保持到原生窗口完成显示。
+        let pending_seq = guard.pending_toast_alert.as_ref().map(|p| p.seq);
+        drop(guard);
         if !macos_window::should_reveal_toast(pending_seq, seq, main_visible) {
             return;
         }
@@ -6603,7 +6613,16 @@ mod tests {
         // 步骤1：成功后仅 CLI 消失，不先注入超时，检查三个投影是否都标旧。
         let snap = make_snap(id, "Codex", None, Some(64.0));
         let timestamp = snap.fetched_at.clone();
-        synthetic_probe(&handle, &cache, id, Ok(snap), AuthEvidence::default());
+        handle
+            .inner
+            .0
+            .lock()
+            .unwrap()
+            .settings
+            .low_quota_alert_enabled = true;
+        let alert = synthetic_probe(&handle, &cache, id, Ok(snap), AuthEvidence::default())
+            .alert
+            .unwrap();
         {
             let mut state = handle.inner.0.lock().unwrap();
             state.settings.custom_codex_path =
@@ -6619,7 +6638,7 @@ mod tests {
                 Some(timestamp.as_str())
             );
             assert!(!state.providers[id].snapshot.as_ref().unwrap().cached);
-            assert!(!state.can_dispatch_alert(id, 0, 1));
+            assert!(!state.can_dispatch_alert(&alert.items[0]));
         }
         assert_eq!(handle.view().providers[id].read_status, ReadStatus::Stale);
         // 步骤2：暂停在下次重检开始后，旧额度、标记及上次成功时间必须同时保留。
@@ -6693,6 +6712,79 @@ mod tests {
             .unwrap()
             .current_pending_alert()
             .is_none());
+    }
+
+    #[test]
+    fn c08_merged_toast_rejects_the_rendered_sequence_when_primary_becomes_ineligible() {
+        for cli_missing in [true, false] {
+            // 步骤1：合并两个来源的低额提醒，模拟桌面窗口已按旧序号把第一项渲染为 8%。
+            let (a, b) = (PROVIDER_CODEX, PROVIDER_CLAUDE);
+            let root = crate::workspace_test_dir("tokenbar-c08-merged-");
+            let cache = |id| {
+                storage::QuotaCachePaths::in_dirs(
+                    id,
+                    &root,
+                    &root.join("legacy"),
+                    &root.join("older"),
+                )
+            };
+            let handle = synthetic_quota_state(a, &cache(a));
+            {
+                let mut state = handle.inner.0.lock().unwrap();
+                let exe = std::env::current_exe()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                state.settings.custom_codex_path = Some(exe.clone());
+                state.settings.custom_claude_path = Some(exe);
+                state.settings.low_quota_alert_enabled = true;
+                state
+                    .providers
+                    .insert(b.into(), ProviderRuntimeState::default());
+            }
+            let probe = |id, percent| {
+                synthetic_probe(
+                    &handle,
+                    &cache(id),
+                    id,
+                    Ok(make_snap(id, id, None, Some(percent))),
+                    AuthEvidence::default(),
+                )
+            };
+            let mut merged = probe(a, 8.0).alert.unwrap();
+            merged.items =
+                alerts::merge_alert_items(merged.items, probe(b, 9.0).alert.unwrap().items);
+            assert_eq!(merged.items[0].provider, a);
+            let rendered = handle.inner.0.lock().unwrap().replace_pending_toast(merged);
+            // 步骤2：首次绘制与原生显示之间，A 的 CLI 消失或 A 获得健康读数。
+            let change = if cli_missing {
+                let mut state = handle.inner.0.lock().unwrap();
+                state.settings.custom_codex_path =
+                    Some(root.join("missing").to_string_lossy().into_owned());
+                state.revalidate_pending_toast()
+            } else {
+                probe(a, 90.0).toast_replacement
+            }
+            .unwrap();
+            // 步骤3：拒绝旧绘制的显示请求，只有保留 B 的新正文重新绘制后才允许显示。
+            let mut state = handle.inner.0.lock().unwrap();
+            assert!(state.revalidate_pending_toast().is_none());
+            let pending = state.pending_toast_alert.as_ref().unwrap();
+            assert_eq!(change.old_seq, rendered);
+            assert_eq!(change.replacement, Some(pending.seq));
+            assert_eq!(pending.items.len(), 1);
+            assert_eq!(pending.items[0].provider, b);
+            assert!(!macos_window::should_reveal_toast(
+                Some(pending.seq),
+                Some(rendered),
+                false
+            ));
+            assert!(macos_window::should_reveal_toast(
+                Some(pending.seq),
+                Some(pending.seq),
+                false
+            ));
+        }
     }
 
     #[test]
@@ -7049,9 +7141,10 @@ mod tests {
             IdentityEvidence::Known
         );
         // 步骤2：一条真实阈值警告与其他来源合并后，可信新账号即使超时也须撤销旧序号与候选提醒。
+        let old_alert = first.alert.unwrap();
         let old_seq = {
             let mut state = restarted.inner.0.lock().unwrap();
-            let mut payload = first.alert.unwrap();
+            let mut payload = old_alert.clone();
             let wire = serde_json::to_value(&payload).unwrap();
             assert_eq!(wire["items"][0]["scope_epoch"], 0);
             payload.items.extend(state.alert_tracker.evaluate(
@@ -7080,7 +7173,7 @@ mod tests {
         assert_eq!(revoked.old_seq, old_seq);
         {
             let state = restarted.inner.0.lock().unwrap();
-            assert!(!state.can_dispatch_alert(id, 0, 2));
+            assert!(!state.can_dispatch_alert(&old_alert.items[0]));
             let pending = state.pending_toast_alert.as_ref().unwrap();
             assert_eq!(Some(pending.seq), revoked.replacement);
             assert_eq!(pending.items.len(), 1);

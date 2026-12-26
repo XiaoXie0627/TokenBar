@@ -1928,6 +1928,35 @@ describe("TokenBar UI Headless Chromium E2E", () => {
     }
   });
 
+  it("repaints a pruned desktop toast before revealing its new sequence", async () => {
+    const { context, page, errors } = await openPage("toast.html", { width: 364, height: 168 }, { noPendingAlert: true });
+    try {
+      // 步骤1：先绘制合并正文，再模拟 Rust 在原生显示前撤销旧序号并只重发第二项。
+      await page.clock.install();
+      const first = await page.evaluate(() => {
+        const a = { provider: "codex", severity: "warning", window: "weekly", remaining_percent: 8, threshold_percent: 10 };
+        const b = { ...a, provider: "claude", remaining_percent: 9 };
+        const old = { seq: 1, is_test: false, items: [a, b] };
+        window.__TOKENBAR_E2E_EMIT__("quota-alert-toast", old);
+        const before = document.querySelector("#dt-pct").textContent;
+        window.__TOKENBAR_E2E_EMIT__("quota-alert-toast-hide", { seq: 1 });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert-toast", { ...old, seq: 2, items: [b] });
+        window.__TOKENBAR_E2E_EMIT__("quota-alert-toast", old);
+        return before;
+      });
+      // 步骤2：旧绘制回调和迟到事件均不得显示旧正文，新帧只请求自己的序号。
+      assert.match(first, /^8(?:\.0)?%$/);
+      await page.clock.runFor(100);
+      assert.match(await page.textContent("#dt-pct"), /^9(?:\.0)?%$/);
+      assert.match(await page.textContent("#dt-sub"), /Claude/);
+      assert.deepEqual(await page.evaluate(() => window.__TOKENBAR_E2E_LOG__
+        .filter(({ cmd }) => cmd === "show_alert_toast_window").map(({ args }) => args.seq)), [2]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  });
+
   it("renders desktop alert toast cleanly without errors", async () => {
     const { context, page, errors } = await openPage("toast.html", { width: 380, height: 112 });
     try {
@@ -2296,18 +2325,20 @@ describe("TokenBar UI Headless Chromium E2E", () => {
   it("rejects same-account late alerts after a timeout and a later fresh reading", async () => {
     const { context, page } = await openPage("index.html", undefined, { activeProvider: "codex" });
     try {
-      // 步骤1：首条真实提醒已显示，另一条还在错峰计时中。
-      await page.clock.install();
-      const payload = { is_test: false, items: [{
+      // 步骤1：冻结时钟，第一条已显示时第二条仍在等待 90ms 的错峰计时。
+      await page.clock.install({ time: new Date("2026-12-24T12:00:00Z") });
+      await page.clock.pauseAt(new Date("2026-12-24T12:00:01Z"));
+      const weekly = {
         provider: "codex", scope_epoch: 0, reading_id: 1, severity: "warning", window: "weekly",
         remaining_percent: 8, threshold_percent: 10,
-      }] };
+      };
+      const payload = { is_test: false, items: [weekly, { ...weekly, window: "five_hour", remaining_percent: 9 }] };
       const low = page.locator("#toast-stack .toast-pct-pill");
       await page.evaluate((payload) => {
         window.__TOKENBAR_E2E_EMIT_PROVIDER_PATCH__("codex", { reading_id: 1 });
         window.__TOKENBAR_E2E_EMIT__("quota-alert", payload);
       }, payload);
-      await page.clock.runFor(100);
+      await page.clock.runFor(10);
       assert.equal(await low.count(), 1);
       // 步骤2：账号不变但读数超时，已显示、排队和迟到的提醒都不得留下。
       await page.evaluate((payload) => {
